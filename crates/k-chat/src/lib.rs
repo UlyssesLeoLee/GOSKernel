@@ -603,6 +603,7 @@ fn format_mutation_kind(m: &gos_cypher_mut::CypherMutation) -> &'static str {
         CypherMutation::AddEdge { edge_kind: ReceptiveEdgeKind::Use, .. } => "AddEdge{Use}",
         CypherMutation::AddEdge { edge_kind: ReceptiveEdgeKind::Depend, .. } => "AddEdge{Depend}",
         CypherMutation::AddEdge { edge_kind: ReceptiveEdgeKind::Link, .. } => "AddEdge{Link}",
+        CypherMutation::AddEdge { edge_kind: ReceptiveEdgeKind::Call, .. } => "AddEdge{Call}",
         CypherMutation::RemoveEdge { .. } => "RemoveEdge",
         CypherMutation::RebindUse { .. } => "RebindUse",
         CypherMutation::CreateNode { .. } => "CreateNode",
@@ -637,17 +638,25 @@ pub(crate) fn ai_render_pending(state: &mut ChatState) {
 
 /// Apply the mutation at gate index `idx` through the standard mutation
 /// gate, stamped `b"K_AI"` (`AuditedMutation::source` doc, gos-cypher-mut
-/// lib.rs:105-109). `CreateNode` bypasses `gos_supervisor::apply_cypher_mutation`
-/// the same way `gpm_install_raw` does — that gate is edge-scoped and has no
-/// `CreateNode` arm (see gos-supervisor lib.rs:3374-3380).
+/// lib.rs:105-109). `CreateNode` routes to `apply_cypher_create_node`
+/// instead of `apply_cypher_mutation` -- the latter is edge-scoped and has
+/// no `CreateNode` arm (see gos-supervisor lib.rs:3401-3421) -- but both
+/// paths are audited (ADR-019 slice 0).
 pub(crate) fn ai_approve(state: &mut ChatState, idx: u8) {
     const AI_SOURCE: [u8; 16] = *b"K_AI\0\0\0\0\0\0\0\0\0\0\0\0";
     let outcome = gos_ai_bridge::gate_accept_index(idx as usize).map(|mutation| {
         match mutation {
-            gos_cypher_mut::CypherMutation::CreateNode { .. } => {
-                let mut dispatcher = gos_runtime::RuntimeDispatcher;
-                gos_cypher_mut::apply_mutation(&mut dispatcher, mutation).is_ok()
-            }
+            gos_cypher_mut::CypherMutation::CreateNode {
+                node_type,
+                entry_policy,
+                executor_id,
+            } => gos_supervisor::apply_cypher_create_node(
+                node_type,
+                entry_policy,
+                executor_id,
+                AI_SOURCE,
+            )
+            .is_ok(),
             _ => gos_supervisor::apply_cypher_mutation(mutation, AI_SOURCE).is_ok(),
         }
     });

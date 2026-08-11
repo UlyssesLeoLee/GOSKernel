@@ -2601,6 +2601,95 @@ fn cypher_link_creates_distinct_edge_kind() {
     );
 }
 
+// ADR-019 slice 0.5 — ReceptiveEdgeKind::Call: fork's planned "copy Use/Call
+// out-edges via AddEdge" mechanism (ADR-019 §二) has no edge kind to pass
+// without this. No shell keyword exposes it (same precedent as Depend) --
+// this test drives it through apply_edge_mutation directly, the same way
+// the boot-manifest self-repair path drives Depend.
+#[test]
+fn call_edge_creates_and_removes_through_gate() {
+    use gos_cypher_mut::{CypherMutation, ReceptiveEdgeKind};
+    use gos_protocol::{
+        derive_edge_vector, derive_node_id, EntryPolicy, ExecutorId, NodeSpec, PluginId,
+        PluginManifest, RuntimeEdgeType, RuntimeNodeType, GOS_ABI_VERSION,
+    };
+
+    let _guard = TEST_LOCK.lock().expect("test lock");
+    gos_runtime::reset();
+
+    const PID: PluginId = PluginId::from_ascii("CALL_RT");
+    const KEY_A: &str = "call.a";
+    const KEY_B: &str = "call.b";
+    const VEC_A: VectorAddress = VectorAddress::new(3, 3, 3, 1);
+    const VEC_B: VectorAddress = VectorAddress::new(3, 3, 3, 2);
+
+    let spec_a = NodeSpec {
+        node_id: derive_node_id(PID, KEY_A),
+        local_node_key: KEY_A,
+        node_type: RuntimeNodeType::Service,
+        entry_policy: EntryPolicy::Manual,
+        executor_id: ExecutorId::from_ascii("native.call"),
+        state_schema_hash: 0,
+        permissions: &[],
+        exports: &[],
+        vector_ref: None,
+    };
+    let spec_b = NodeSpec {
+        local_node_key: KEY_B,
+        node_id: derive_node_id(PID, KEY_B),
+        ..spec_a
+    };
+    let manifest = PluginManifest {
+        abi_version: GOS_ABI_VERSION,
+        plugin_id: PID,
+        name: "CALL_RT",
+        version: 1,
+        depends_on: &[],
+        permissions: &[],
+        exports: &[],
+        imports: &[],
+        nodes: &[],
+        edges: &[],
+        signature: None,
+        policy_hash: [0; 16],
+    };
+    gos_runtime::discover_plugin(manifest).expect("discover");
+    gos_runtime::mark_plugin_loaded(PID).expect("loaded");
+    gos_runtime::register_node(PID, VEC_A, spec_a).expect("node a");
+    gos_runtime::register_node(PID, VEC_B, spec_b).expect("node b");
+
+    let id_a = gos_runtime::node_id_for_vec(VEC_A).expect("id_a");
+    let id_b = gos_runtime::node_id_for_vec(VEC_B).expect("id_b");
+
+    let gen0 = gos_runtime::graph_generation();
+    let edge_id = gos_runtime::apply_edge_mutation(CypherMutation::AddEdge {
+        from: id_a,
+        to: id_b,
+        edge_kind: ReceptiveEdgeKind::Call,
+    })
+    .expect("Call AddEdge applies");
+
+    assert_eq!(gos_runtime::graph_generation(), gen0 + 1);
+    let summary = gos_runtime::edge_summary(derive_edge_vector(edge_id))
+        .expect("call edge resolvable by vector");
+    assert_eq!(
+        summary.edge_type,
+        RuntimeEdgeType::Call,
+        "edge classified as Call, not Mount/Use/Link"
+    );
+
+    // Stable EdgeId across re-derivation (same key discipline as Link/Use).
+    let re_derived = gos_protocol::derive_edge_id(id_a, id_b, "cypher.call");
+    assert_eq!(re_derived, edge_id, "Call EdgeId is deterministic");
+
+    gos_runtime::apply_edge_mutation(CypherMutation::RemoveEdge { edge_id })
+        .expect("Call edge removable");
+    assert!(
+        gos_runtime::edge_id_for_vector(derive_edge_vector(edge_id)).is_none(),
+        "call edge gone after RemoveEdge"
+    );
+}
+
 // Phase H.1.x.5 — audit ring wrap + ordering.
 //
 // Push more envelopes than AUDIT_RING_CAPACITY (16), then snapshot

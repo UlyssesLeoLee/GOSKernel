@@ -33,6 +33,8 @@ static GRAPH_GENERATION: AtomicU64 = AtomicU64::new(0);
 const MUTATION_MOUNT_EDGE_KEY: &str = "cypher.mount";
 const MUTATION_USE_EDGE_KEY: &str = "cypher.use";
 const MUTATION_LINK_EDGE_KEY: &str = "cypher.link";
+/// ADR-019 slice 0.5 — fork's capability-edge copy path.
+const MUTATION_CALL_EDGE_KEY: &str = "cypher.call";
 /// Boot-manifest self-repair only; matches the literal used by the
 /// inline `MutationDispatcher for GraphRuntime` impl above.
 const MUTATION_DEPEND_EDGE_KEY: &str = "manifest.depend";
@@ -2166,6 +2168,7 @@ impl GraphRuntime {
             gos_cypher_mut::ReceptiveEdgeKind::Use => RuntimeEdgeType::Use,
             gos_cypher_mut::ReceptiveEdgeKind::Depend => RuntimeEdgeType::Depend,
             gos_cypher_mut::ReceptiveEdgeKind::Link => RuntimeEdgeType::Link,
+            gos_cypher_mut::ReceptiveEdgeKind::Call => RuntimeEdgeType::Call,
         };
         self.edges.iter().flatten().any(|rec| {
             rec.spec.from_node == from
@@ -25394,6 +25397,7 @@ impl gos_cypher_mut::MutationDispatcher for GraphRuntime {
             gos_cypher_mut::ReceptiveEdgeKind::Use    => (RuntimeEdgeType::Use,    "cypher.Use"),
             gos_cypher_mut::ReceptiveEdgeKind::Depend => (RuntimeEdgeType::Depend, "manifest.depend"),
             gos_cypher_mut::ReceptiveEdgeKind::Link   => (RuntimeEdgeType::Link,   "cypher.Link"),
+            gos_cypher_mut::ReceptiveEdgeKind::Call   => (RuntimeEdgeType::Call,   "cypher.Call"),
         };
         let edge_id = gos_protocol::derive_edge_id(from, to, edge_key);
         let spec = EdgeSpec {
@@ -27621,6 +27625,7 @@ fn edge_key_for(kind: ReceptiveEdgeKind) -> &'static str {
         ReceptiveEdgeKind::Use => MUTATION_USE_EDGE_KEY,
         ReceptiveEdgeKind::Depend => MUTATION_DEPEND_EDGE_KEY,
         ReceptiveEdgeKind::Link => MUTATION_LINK_EDGE_KEY,
+        ReceptiveEdgeKind::Call => MUTATION_CALL_EDGE_KEY,
     }
 }
 
@@ -27630,6 +27635,7 @@ fn runtime_edge_type_for(kind: ReceptiveEdgeKind) -> RuntimeEdgeType {
         ReceptiveEdgeKind::Use => RuntimeEdgeType::Use,
         ReceptiveEdgeKind::Depend => RuntimeEdgeType::Depend,
         ReceptiveEdgeKind::Link => RuntimeEdgeType::Link,
+        ReceptiveEdgeKind::Call => RuntimeEdgeType::Call,
     }
 }
 

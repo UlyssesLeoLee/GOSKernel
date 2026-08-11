@@ -3477,6 +3477,60 @@ pub fn apply_cypher_mutation(
     Ok(edge_id)
 }
 
+/// Apply a `CypherMutation::CreateNode` under the supervisor gate.
+///
+/// `CreateNode` doesn't fit `apply_cypher_mutation`'s edge-scoped shape --
+/// there's no existing node to gate the owning-module-lifecycle check on,
+/// and the return type is a `NodeId` not an `EdgeId` -- so that function's
+/// own `CreateNode` arm rejects it outright rather than half-fitting it in.
+/// Before this function existed, every caller that needed a fresh node
+/// (`gpm_install_raw`, AI-approved `CreateNode` suggestions in
+/// `k-chat::ai_approve`) dropped straight to `gos_cypher_mut::apply_mutation`
+/// against a bare `RuntimeDispatcher`, which skips the audit envelope
+/// entirely -- a live Parity Invariant gap, not a hypothetical one.
+///
+/// `source` is the same 16-byte attribution as `apply_cypher_mutation`.
+/// Policy over *who* may request a non-Vector node type remains
+/// deliberately out of scope (unchanged behavior from before this fix)
+/// -- see `gos_cypher_mut::CypherMutation::CreateNode`'s own doc comment.
+///
+/// Returns the freshly allocated `NodeId` on success; on failure no
+/// audit envelope is emitted and the runtime node table is untouched.
+pub fn apply_cypher_create_node(
+    node_type: gos_protocol::RuntimeNodeType,
+    entry_policy: gos_protocol::EntryPolicy,
+    executor_id: gos_protocol::ExecutorId,
+    source: [u8; 16],
+) -> Result<gos_protocol::NodeId, gos_cypher_mut::MutationError> {
+    use gos_cypher_mut::CypherMutation;
+
+    let mutation = CypherMutation::CreateNode { node_type, entry_policy, executor_id };
+    let mut dispatcher = gos_runtime::RuntimeDispatcher;
+    let node_id = match gos_cypher_mut::apply_mutation(&mut dispatcher, mutation)? {
+        Some(id) => id,
+        None => {
+            // Unreachable in practice -- apply_mutation's CreateNode arm
+            // always returns Some(NodeId) on success (see its own doc
+            // comment). No panic in kernel code for a "can't happen"
+            // branch; surface it as a gate rejection instead.
+            return Err(gos_cypher_mut::MutationError::DispatcherRejected(
+                MUTATION_GATE_OWNER_UNKNOWN,
+            ));
+        }
+    };
+
+    let audited = gos_cypher_mut::AuditedMutation {
+        mutation,
+        source,
+        tick: gos_runtime::current_tick(),
+    };
+    let envelope = audited.to_envelope();
+    gos_runtime::push_envelope(envelope);
+    gos_runtime::push_audit_envelope(envelope);
+
+    Ok(node_id)
+}
+
 /// J.6 helper — extract (source sub_domain, target sub_domain,
 /// edge_kind_u8) for ACL gating.  Returns None when the mutation
 /// is one for which class restrictions don't apply (RemoveEdge —

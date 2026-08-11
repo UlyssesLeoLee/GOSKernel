@@ -1229,6 +1229,68 @@ fn apply_cypher_mutation_happy_path_emits_audited_envelope() {
     }
 }
 
+// ADR-019 slice 0 — CreateNode used to bypass the audited-envelope gate
+// entirely at two live call sites (k-shell::gpm_install_raw,
+// k-chat::ai_approve), both dropping straight to
+// gos_cypher_mut::apply_mutation against a bare RuntimeDispatcher because
+// apply_cypher_mutation is edge-scoped and rejects CreateNode outright
+// (see its own CreateNode arm). apply_cypher_create_node closes that gap
+// with a sibling function scoped to node creation.
+#[test]
+fn apply_cypher_create_node_emits_audited_envelope() {
+    use gos_protocol::{ControlPlaneMessageKind, EntryPolicy, ExecutorId, RuntimeNodeType};
+    use gos_supervisor::apply_cypher_create_node;
+
+    let _guard = test_guard();
+    reset_state();
+    gos_supervisor::bootstrap(0);
+    gos_runtime::reset();
+
+    while gos_runtime::drain_control_plane().is_some() {}
+    let audit_baseline = gos_runtime::audit_ring_total();
+
+    let source = *b"K_HARNESS\0\0\0\0\0\0\0";
+    let node_id = apply_cypher_create_node(
+        RuntimeNodeType::Vector,
+        EntryPolicy::Manual,
+        ExecutorId::ZERO,
+        source,
+    )
+    .expect("CreateNode through gate");
+
+    // The node must actually exist in the runtime -- not just an id
+    // handed back without a backing registration.
+    assert!(
+        gos_runtime::node_summary_by_id(node_id).is_some(),
+        "created node resolves in the runtime"
+    );
+
+    let mut audited_seen = false;
+    while let Some(env) = gos_runtime::drain_control_plane() {
+        if env.kind == ControlPlaneMessageKind::MutationAudit {
+            assert_eq!(env.subject, source, "envelope carries source");
+            audited_seen = true;
+        }
+    }
+    assert!(
+        audited_seen,
+        "MutationAudit envelope must reach the runtime queue for CreateNode"
+    );
+
+    assert_eq!(
+        gos_runtime::audit_ring_total(),
+        audit_baseline + 1,
+        "audit ring increments on successful CreateNode gate apply"
+    );
+    use gos_protocol::ControlPlaneEnvelope;
+    let mut ring: [Option<ControlPlaneEnvelope>; 4] = [None; 4];
+    let n = gos_runtime::snapshot_audit_ring(&mut ring);
+    assert!(n >= 1);
+    let head = ring[0].expect("newest audit entry");
+    assert_eq!(head.kind, ControlPlaneMessageKind::MutationAudit);
+    assert_eq!(head.subject, source);
+}
+
 // Phase H.1.x.5 — degraded-module gate rejection.
 //
 // Install PROVIDER under the supervisor, register a matching runtime
