@@ -4,10 +4,10 @@
 |---|---|
 | 文档编号 | GOS-DOC-03-05 |
 | 所属阶段 | 03・详细设计（ADR） |
-| 版本 / 状态 | v1.2 / **提案（部分已落地）** |
-| 作成 / 审核 / 批准 | GOS 核心团队 / 待全员评审 / §五-1~3.5 地基工作已落地，§二 fork-a/fork-b 已选向（fork-a），§三 CLOEXEC 位表示方式待选向 |
+| 版本 / 状态 | v1.3 / **提案（部分已落地，§二/§三选向已闭环）** |
+| 作成 / 审核 / 批准 | GOS 核心团队 / 待全员评审 / §五-1~3.5 地基工作已落地，§二/§三均已选向，exec/fork/信号本体待实现 |
 | 基线日期 | 2026-08-05 |
-| 最终更新 | 2026-08-11（新增 §五-3.5：CreateNode 审计洞 + ReceptiveEdgeKind::Call；记录 §二 fork-a 选向） |
+| 最终更新 | 2026-08-11（记录 §三 CLOEXEC 选向：新增属性字段，理由见 ADR-001 正交性论证） |
 
 **变更履历**
 
@@ -16,8 +16,9 @@
 | v1.0 | 2026-08-05 | 提案初版；§五-1「内核高半区重定位」（commit `cf6a840`/`d8380cf`）与 §五-2「CreateNode 参数化」（commit `fc4c19a`）已在提案当日先行落地 | GOS 核心团队 |
 | v1.1 | 2026-08-11 | 纳入日系工程阶段目录（03_详细设计）；补充文档管理信息；核实 §五-3「ring3 syscall trampoline 验证」（commit `6e97f8a`）同日期（2026-08-05）也已落地，正文与 `doc/` 根目录原文一致，仅路径调整，未做实质改写 | GOS 核心团队 |
 | v1.2 | 2026-08-11 | 记录 §二 fork-a/fork-b 选向（选 fork-a：内存留在图外，走 x86 硬件 CoW）；新增 §五-3.5「CreateNode 审计洞 + `ReceptiveEdgeKind::Call`」并已落地（commit `b32cf39`）——V3 路线图重定基（[docs/plans/2026-08-11-v3-posix-process-line-design.md](../../docs/plans/2026-08-11-v3-posix-process-line-design.md)）核对代码时发现的两个真实缺口，第 6 项（`fork`）的地基 | GOS 核心团队 |
+| v1.3 | 2026-08-11 | 记录 §三 CLOEXEC 选向：新增 `EdgeSpec` 属性字段，不复用现有原语位——重读 ADR-001 §三后确认这不只是"倾向"而是宪法层面的必然（复用现有位会破坏正交性，与 ADR-001 驳回 `Subscribe` 做第 5 原语位同一论证）；故意不在本次铺开全仓库 15 处 `EdgeSpec` 构造点（今天没有消费方，留给 §五 第 5 项 `exec` 落地时一起做）。§二/§三均已闭环，§六门禁从"半开"变为"只待 fork/exec/信号自身实现"，无更多选向阻塞 | GOS 核心团队 |
 
-> 状态：**§五第 1-3.5 项（选项无关的地基工作）已落地；§二 fork-a/fork-b 已选向（fork-a，2026-08-11）；§三 CLOEXEC 位表示方式仍待用户选向，exec/信号本体尚未实现** · 提案日期：2026-08-05 · 配套：[ADR-014](./ADR-014-process-as-subgraph-compat-strategy.md)（§二进程=子图映射已落地；§六记录选向 B，本 ADR 是 B 自己要求的"各自独立 ADR"里第一个动笔的）、[ADR-018](./ADR-018-bootloader-uefi-migration.md)（真实 ELF header 解析证实内核当前加载在低半区 `0x200000`，是本 ADR §一发现的关键阻塞项的直接证据）
+> 状态：**§五第 1-3.5 项（选项无关的地基工作）已落地；§二（fork-a）与§三（CLOEXEC 新增属性字段）均已选向，2026-08-11；exec/fork/信号本体待实现（依赖 §五第 4 项 loader 复用，尚未开始）** · 提案日期：2026-08-05 · 配套：[ADR-014](./ADR-014-process-as-subgraph-compat-strategy.md)（§二进程=子图映射已落地；§六记录选向 B，本 ADR 是 B 自己要求的"各自独立 ADR"里第一个动笔的）、[ADR-018](./ADR-018-bootloader-uefi-migration.md)（真实 ELF header 解析证实内核当前加载在低半区 `0x200000`，是本 ADR §一发现的关键阻塞项的直接证据）
 >
 > 口径：用户在选定 ADR-014 选项 B 时明确追加约束（原话）："并且要做成适合图论构造的形式"——本 ADR 的方法论因此倒过来：先问"这件事在'一切皆图重写'模型里最自然的图操作是什么"，再检验它是否满足 POSIX 语义期望，不允许"POSIX 语义 + 图数据库外壳"这种退化写法。
 
@@ -74,6 +75,12 @@
 
 最后这一条是本节唯一需要新发明的部分：`RuntimeEdgeType` 现有的四个可变位（`Refer`/`Bind`/`Send`/`Grant`，[ADR-001 §2.3](./ADR-001-edge-algebra-constitution.md)）里没有空位表示"exec 后是否存活"。需要在选向时一并决定：复用某个现有位的语义（有风险，可能与该位原有含义冲突），还是给 receptive edge 家族新增一个属性字段（更干净，但要过 [ADR-015](./ADR-015-abi-stability-versioning-policy.md) 的 minor-bump checklist）。倾向后者，但同样留给你确认。
 
+**选向记录（2026-08-11）——新增属性字段，不复用现有位**。重读 [ADR-001 §2.3](./ADR-001-edge-algebra-constitution.md)（"边代数宪法"本体）后，这不再只是"倾向"，而是宪法层面的必然结论：`Refer`/`Send`/`Bind`/`Grant` 是四个**正交**原语位，每一个都已经承载着确定、不可挪用的语义（可见性/因果性/生命周期/权限），ADR-001 §三本身就用"会破坏正交性"驳回过把 `Subscribe` 做成第 5 个原语位的提案——复用任意一个现有位表示 CLOEXEC，等于让该位同时承载两种不相关语义，是对宪法本身的违反，不只是"有风险"。
+
+落地范围（今天只做决定 + 记录，不做字段的全仓库铺开）：CLOEXEC 应实现为 `gos_protocol::EdgeSpec` 的新增末尾字段（如 `pub cloexec: bool`，默认 `false`），对齐 [ADR-015](./ADR-015-abi-stability-versioning-policy.md) minor-bump checklist 规则二（"给 `PluginManifest`/`NodeSpec`/`EdgeSpec`/`ModuleDescriptor` 新增末尾字段且有默认值 → minor bump"，该 ADR 原文即以 `EdgeSpec` 为例）——只对 `Use`/`Call` 边有意义，对其余边种类默认 `false` 即可，与 `EdgeSpec` 现有的 `capability_namespace`/`capability_binding`（只对部分边种类有意义的可选字段）同一惯例，不需要发明新的属性容器抽象。
+
+**故意不在本次落地**：全仓库 grep 到 15 处 `EdgeSpec { .. }` 字面量构造（`gos-loader`/`gos-runtime`/`gos-kernel::builtin_bundle`/`k-shell`/`gos-protocol` 共 5 个文件），今天没有任何代码会读这个字段（`exec` 本体，§五 第 5 项，仍在门禁之后、且依赖尚未落地的第 4 项）——现在就铺开这 15 处只是让一个字段挂在那里，跑不出任何行为差异，换 15 处 diff 才换来零验证价值。按本项目"ADR 先于实现"是"决定与构建一次到位"，不是"决定后先垫个空字段等着"：字段的新增与 `exec` 清空非 CLOEXEC 边这条真正消费它的逻辑，留到 §五 第 5 项落地时一起做，那时候一次性的改动同时有构造点和消费点，可测、可验证。
+
 ## 四、信号的图论原生语义
 
 不需要新原语——直接复用已存在的 `RuntimeEdgeType::Signal`（`0x04`，[ADR-001 §2.3](./ADR-001-edge-algebra-constitution.md) 早已定义）和真实、已测试的 `post_signal`/`drain_control_signal` 投递路径。
@@ -101,8 +108,8 @@
 
 ## 六、门禁
 
-`crates/k-libc` 或任何触及 `fork`/`exec`/信号的代码，在你对 §三（CLOEXEC 位的表示方式）做出选择之前不得落地——延续 ADR-014 §六"门禁降低不是解除"的纪律。§二（fork-a vs fork-b）已于 2026-08-11 选向 fork-a，门禁半开：`fork` 的内存语义已确定，但 §六门禁仍整体挡住 `fork`/`exec`/信号的实现代码，直到 §三也选定。§五落地顺序里的第 1-3.5 项（高半区重定位、`CreateNode` 参数化、ring3 trampoline 验证、CreateNode 审计洞 + `ReceptiveEdgeKind::Call`）是选项无关的地基工作，可以先行——mirrors ADR-014 §二"进程=子图映射不管 A/B/C 都可以先接线"的同一处理方式。
+**2026-08-11 更新——门禁从"选向未闭环"变为"选向已闭环，只待实现"**：§二（fork-a vs fork-b）与§三（CLOEXEC 位的表示方式）均已选向（fork-a；新增 `EdgeSpec` 属性字段），延续 ADR-014 §六"门禁降低不是解除"的纪律——选向闭环解除的是"没有 ADR 就不准写代码"这层门禁，不代表 `fork`/`exec`/信号/`crates/k-libc` 可以立刻落地：§五第 4 项（`gos-loader` 复用到隔离域）仍是尚未开始的真实前置依赖，第 5-7 项（`exec`/`fork`/信号）依次依赖第 4 项或彼此。§五落地顺序里的第 1-3.5 项（高半区重定位、`CreateNode` 参数化、ring3 trampoline 验证、CreateNode 审计洞 + `ReceptiveEdgeKind::Call`）是选项无关的地基工作，已经先行落地——mirrors ADR-014 §二"进程=子图映射不管 A/B/C 都可以先接线"的同一处理方式。
 
 ---
 
-> **文档管理备注**：本文档正文与 `doc/ADR-019-posix-process-graph-native-semantics.md`（迁移前原文，保留作为历史存档，不做删除）内容曾一致，v1.2 起本文档（`doc/03_详细设计/` 路径）新增内容不再回写旧路径存根。截至本轮（2026-08-11）核实，§五第 1-3.5 项均已落地（commit `cf6a840`/`d8380cf`/`fc4c19a`/`6e97f8a`/`b32cf39`），§二已选向 fork-a，§三 CLOEXEC 位表示方式仍待用户决策，门禁未完全解除。
+> **文档管理备注**：本文档正文与 `doc/ADR-019-posix-process-graph-native-semantics.md`（迁移前原文，保留作为历史存档，不做删除）内容曾一致，v1.2 起本文档（`doc/03_详细设计/` 路径）新增内容不再回写旧路径存根。截至本轮（2026-08-11）核实，§五第 1-3.5 项均已落地（commit `cf6a840`/`d8380cf`/`fc4c19a`/`6e97f8a`/`b32cf39`），§二/§三均已选向，门禁不再因"选向未定"而挡住实现——下一个真实、无待选向阻塞的可执行步骤是§五第 4 项。
