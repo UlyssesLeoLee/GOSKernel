@@ -1,7 +1,7 @@
 // ```cypher
 // CREATE
 //   (file:File {name: "fbtest.rs", type: "file", language: "rust"}),
-//   (desk:Class {name: "Desktop", type: "class", signature: "struct Desktop { lfb, n, ne, node_color, edges, px,py,pz, yaw,pitch, cur_x,cur_y, snap_nx/ny/nr, popup_*, press_*, gizmo_*, corner_hover }"}),
+//   (desk:Class {name: "Desktop", type: "class", signature: "struct Desktop { lfb, n, ne, node_color, edges, px,py,pz, yaw,pitch, cur_x,cur_y, snap_nx/ny/nr, popup_*, press_*, gizmo_*, corner_hover, gizmo_enabled, node_drag }"}),
 //   (init:Function {name: "init", type: "function", signature: "pub fn init()", visibility: "public"}),
 //   (rend:Function {name: "render_frame", type: "function", signature: "pub fn render_frame()", visibility: "public"}),
 //   (pick:Function {name: "do_pick", type: "function", signature: "fn do_pick(d,cx,cy)"}),
@@ -11,12 +11,13 @@
 //   (cgiz:Function {name: "draw_corner_gizmo", type: "function", signature: "fn draw_corner_gizmo(fb,d,cyw,syw,cp,sp)"}),
 //   (csnap:Function {name: "corner_snap", type: "function", signature: "fn corner_snap(d) -> bool"}),
 //   (cmdr:Function {name: "draw_cmd_result", type: "function", signature: "fn draw_cmd_result(fb,d)"}),
+//   (relax:Function {name: "relax_step", type: "function", signature: "fn relax_step(n,edges,pinned,px,py,pz)"}),
 //   (file)-[:CONTAINS]->(desk),(file)-[:CONTAINS]->(init),(file)-[:CONTAINS]->(rend),
 //   (file)-[:CONTAINS]->(pick),(file)-[:CONTAINS]->(pop),(file)-[:CONTAINS]->(giz),
 //   (file)-[:CONTAINS]->(pclick),(file)-[:CONTAINS]->(cgiz),(file)-[:CONTAINS]->(csnap),
-//   (file)-[:CONTAINS]->(cmdr),
+//   (file)-[:CONTAINS]->(cmdr),(file)-[:CONTAINS]->(relax),
 //   (rend)-[:CALLS]->(pick),(rend)-[:CALLS]->(pop),(rend)-[:CALLS]->(giz),(rend)-[:CALLS]->(pclick),
-//   (rend)-[:CALLS]->(cgiz),(rend)-[:CALLS]->(csnap),(rend)-[:CALLS]->(cmdr);
+//   (rend)-[:CALLS]->(cgiz),(rend)-[:CALLS]->(csnap),(rend)-[:CALLS]->(cmdr),(rend)-[:CALLS]->(relax);
 // ```
 //
 // GOS — in-guest 3D desktop subsystem (prototype, in hypervisor). init() sets up
@@ -200,6 +201,15 @@ struct Desktop {
     corner_hover: u8,
     // PIT tick at which auto-spin last advanced (ensures spin rate = PIT Hz, not render Hz).
     last_spin_tick: u64,
+    // W (only when the taskbar command buffer is empty) toggles the whole
+    // gizmo apparatus (rings + corner compass) on/off. Node-drag doesn't
+    // depend on this -- it's gated purely by where the press landed (see
+    // `node_drag`) -- this only hides the camera-orbit-constraint UI.
+    gizmo_enabled: bool,
+    // Index of the node currently being drag-moved, or u16::MAX = none.
+    // Set on press when the cursor lands on a sphere (same hit-test style
+    // as `do_pick`); cleared on release.
+    node_drag: u16,
 }
 
 static DESK: SyncUnsafe<Desktop> = SyncUnsafe::new(Desktop {
@@ -245,6 +255,8 @@ static DESK: SyncUnsafe<Desktop> = SyncUnsafe::new(Desktop {
     gizmo_drag: 0,
     corner_hover: 0,
     last_spin_tick: 0,
+    gizmo_enabled: true,
+    node_drag: u16::MAX,
 });
 
 #[inline(always)]
@@ -562,6 +574,68 @@ fn layout_force(n: usize, edges: &[(u16, u16)], px: &mut [f32; MAXN], py: &mut [
         px[i] *= s;
         py[i] *= s;
         pz[i] *= s;
+    }
+}
+
+/// One relaxation step of the same repulsion+spring force model
+/// `layout_force` uses for the initial layout, run every frame while a
+/// node is being drag-moved so its neighbors visibly react ("physical
+/// drag"). `pinned` (the dragged node) accumulates forces like everyone
+/// else but never gets displaced by them -- its position is driven by
+/// the mouse instead (see the `ndrag` branch in `render_frame`).
+///
+/// Unlike `layout_force` this has no annealed `temp` and no re-centering
+/// -- it runs continuously during drag, not once at init, so a small
+/// fixed step cap keeps the reaction visibly springy instead of
+/// snapping straight to equilibrium, and the graph's center of mass is
+/// left wherever the user leaves it rather than fighting a pull to origin.
+fn relax_step(n: usize, edges: &[(u16, u16)], pinned: u16, px: &mut [f32; MAXN], py: &mut [f32; MAXN], pz: &mut [f32; MAXN]) {
+    if n < 2 {
+        return;
+    }
+    let k = 2.0f32;
+    let mut dx = [0f32; MAXN];
+    let mut dy = [0f32; MAXN];
+    let mut dz = [0f32; MAXN];
+    for i in 0..n {
+        for j in (i + 1)..n {
+            let ex = px[i] - px[j];
+            let ey = py[i] - py[j];
+            let ez = pz[i] - pz[j];
+            let dist = sqrtf(ex * ex + ey * ey + ez * ez).max(0.05);
+            let f = k * k / (dist * dist);
+            dx[i] += ex * f;
+            dy[i] += ey * f;
+            dz[i] += ez * f;
+            dx[j] -= ex * f;
+            dy[j] -= ey * f;
+            dz[j] -= ez * f;
+        }
+    }
+    for &(a, b) in edges {
+        let (a, b) = (a as usize, b as usize);
+        let ex = px[a] - px[b];
+        let ey = py[a] - py[b];
+        let ez = pz[a] - pz[b];
+        let dist = sqrtf(ex * ex + ey * ey + ez * ez).max(0.05);
+        let f = dist / k;
+        dx[a] -= ex * f;
+        dy[a] -= ey * f;
+        dz[a] -= ez * f;
+        dx[b] += ex * f;
+        dy[b] += ey * f;
+        dz[b] += ez * f;
+    }
+    let step_cap = 0.05f32;
+    for i in 0..n {
+        if i as u16 == pinned {
+            continue;
+        }
+        let dl = sqrtf(dx[i] * dx[i] + dy[i] * dy[i] + dz[i] * dz[i]).max(1e-4);
+        let cl = dl.min(step_cap) / dl;
+        px[i] += dx[i] * cl;
+        py[i] += dy[i] * cl;
+        pz[i] += dz[i] * cl;
     }
 }
 
@@ -1545,6 +1619,11 @@ pub fn render_frame() {
             // popup_vis — see the right-click toggle below), so this can't
             // accidentally do both / neither.
             0x1B => { if d.console { d.console = false; } else { d.popup_vis = false; } }
+            // Gizmo on/off toggle -- only when the command buffer is empty,
+            // so 'w'/'W' still types normally once the user starts a command
+            // (mirrors how many apps treat an empty text field's letter keys
+            // as shortcuts but stop once you're mid-input).
+            b'w' | b'W' if d.cmd_len == 0 => { d.gizmo_enabled = !d.gizmo_enabled; }
             0x20..=0x7E => {
                 if d.cmd_len < d.cmd.len() - 1 {
                     d.cmd[d.cmd_len] = k;
@@ -1583,8 +1662,37 @@ pub fn render_frame() {
         // Grab a gizmo ring if the cursor is near one (3-D view only — the
         // console overlay has no gizmo; press tracking above is still needed
         // there too, for the close-button click-vs-drag check below).
+        // gizmo_hover is forced to 0 while the gizmo is toggled off (see the
+        // hover-update gating below), so this naturally falls through to the
+        // node hit-test whenever there's no ring to grab.
         if !d.console && d.cur_y < bar_top && d.gizmo_hover > 0 {
             d.gizmo_drag = d.gizmo_hover;
+        } else if !d.console && d.cur_y < bar_top && !d.popup_vis {
+            // Sphere hit-test: press-and-drag on a node moves it instead of
+            // orbiting the camera. Uses last frame's cached projection
+            // (`snap_n*`) the same one-frame-stale way `do_pick` does --
+            // this frame's projection loop hasn't run yet.
+            //
+            // Gated on !popup_vis: a popup anchors at its target node's own
+            // screen position (popup_ax/ay = snap_nx/ny[id]), so its swatches
+            // sit right on top of that sphere -- without this guard, clicking
+            // a popup element (e.g. to close it by re-clicking the same
+            // node) would misfire as the start of a node-drag on any frame
+            // with a pixel or two of press jitter before release.
+            let mut best_r = 0.0f32;
+            let mut best_i = usize::MAX;
+            for i in 0..d.n {
+                let dx = d.cur_x - d.snap_nx[i];
+                let dy = d.cur_y - d.snap_ny[i];
+                let r = d.snap_nr[i];
+                if dx * dx + dy * dy <= r * r && r > best_r {
+                    best_r = r;
+                    best_i = i;
+                }
+            }
+            if best_i != usize::MAX {
+                d.node_drag = best_i as u16;
+            }
         }
     }
 
@@ -1618,9 +1726,9 @@ pub fn render_frame() {
                 }
             } else if handle_cmd_result_click(d, d.press_x, d.press_y) {
                 // Result panel expanded/collapsed — click consumed.
-            } else if corner_snap(d) {
+            } else if d.gizmo_enabled && corner_snap(d) {
                 // Camera snapped to corner gizmo axis — click consumed.
-            } else if in_corner_gizmo(d.press_x, d.press_y) {
+            } else if d.gizmo_enabled && in_corner_gizmo(d.press_x, d.press_y) {
                 // Click landed in gizmo background but missed every tip — ignore.
             } else if in_console_ball(d, d.press_x, d.press_y) {
                 // Minimized-console sphere — restores the console (mirrors
@@ -1633,6 +1741,7 @@ pub fn render_frame() {
             }
         }
         d.gizmo_drag = 0;
+        d.node_drag = u16::MAX;
     }
 
     d.prev_btn = btn;
@@ -1642,8 +1751,12 @@ pub fn render_frame() {
         draw_console(fb, d.n, d.ne);
     } else {
         // ── Camera orbit: gizmo-constrained drag or free orbit or auto-spin ──
-        let orbit = held && d.gizmo_drag == 0 && d.cur_y < bar_top;
+        // node_drag != u16::MAX takes priority over free orbit -- a press
+        // that landed on a sphere moves that node instead of spinning the
+        // camera (§ ndrag below); a press on empty space still orbits.
+        let orbit = held && d.gizmo_drag == 0 && d.node_drag == u16::MAX && d.cur_y < bar_top;
         let gdrag = held && d.gizmo_drag > 0;
+        let ndrag = held && d.node_drag != u16::MAX;
         if orbit {
             d.yaw   += mdx as f32 * 0.012;
             d.pitch  = (d.pitch + mdy as f32 * 0.012).clamp(-1.4, 1.4);
@@ -1672,9 +1785,48 @@ pub fn render_frame() {
         let cp  = libm::cosf(d.pitch);
         let sp  = libm::sinf(d.pitch);
 
-        // Update gizmo hover (skip during drag to avoid snapping).
-        if !gdrag { update_gizmo_hover(d, cyw, syw, cp, sp); }
-        if !gdrag { update_corner_hover(d, cyw, syw, cp, sp); }
+        // ── Node drag: move the pinned node on the screen-parallel plane at
+        // its current depth (exact inverse of `project_pt`'s rotation, given
+        // dz2 = 0 -- the drag doesn't push the node toward/away from camera),
+        // then let the rest of the graph react via one relax_step. Edges
+        // need no extra work: the rope-drawing loop below always re-projects
+        // from the current px/py/pz every frame, so they follow automatically.
+        if ndrag {
+            let i = d.node_drag as usize;
+            if i < d.n {
+                // Floor well above 0: a large drag delta (or, per the PS/2
+                // glitch note elsewhere in this file, a spurious mouse
+                // packet) pushing depth toward/through the camera plane
+                // would otherwise blow up or sign-flip `inv` below. Normal
+                // scenes sit at depth ~7+ (CAM_D=11, FIT_R=3.8), so this
+                // never engages outside that extreme case.
+                let depth = project_pt(d.px[i], d.py[i], d.pz[i], cyw, syw, cp, sp).2.max(1.0);
+                let inv = FOCAL / depth;
+                let dsx = mdx as f32 * MOUSE_SENSITIVITY;
+                let dsy = -mdy as f32 * MOUSE_SENSITIVITY;
+                let dx1 = dsx / inv;
+                let dy2 = -dsy / inv;
+                let dz1 = -dy2 * sp;
+                let ddy =  dy2 * cp;
+                let ddx =  dx1 * cyw - dz1 * syw;
+                let ddz =  dx1 * syw + dz1 * cyw;
+                d.px[i] += ddx;
+                d.py[i] += ddy;
+                d.pz[i] += ddz;
+            }
+            relax_step(d.n, &d.edges[..d.ne], d.node_drag, &mut d.px, &mut d.py, &mut d.pz);
+        }
+
+        // Update gizmo hover (skip during drag to avoid snapping, and
+        // entirely while the gizmo is toggled off -- W forces both hover
+        // indices to 0 below so a stale hover can't linger while hidden).
+        if d.gizmo_enabled && !gdrag {
+            update_gizmo_hover(d, cyw, syw, cp, sp);
+            update_corner_hover(d, cyw, syw, cp, sp);
+        } else if !d.gizmo_enabled {
+            d.gizmo_hover = 0;
+            d.corner_hover = 0;
+        }
 
         let zb = unsafe { ZB.get_mut() };
         let t_fill = unsafe { core::arch::x86_64::_rdtsc() };
@@ -1751,22 +1903,28 @@ pub fn render_frame() {
         }
 
         // Gizmo rings: brighten the hovered / dragged ring (Unity-style highlight).
+        // Hidden entirely while gizmo_enabled is false (W toggle) -- node-drag
+        // doesn't need them, they're purely the camera-orbit-constraint UI.
         let t_ring = unsafe { core::arch::x86_64::_rdtsc() };
-        let (c0, c1, c2) = if d.gizmo_hover == 1 || d.gizmo_drag == 1 {
-            (0x00ff_9898u32, 0x0040_ff40, 0x0050_70ff)
-        } else if d.gizmo_hover == 2 || d.gizmo_drag == 2 {
-            (0x00ff_4040, 0x0098_ff98, 0x0050_70ff)
-        } else if d.gizmo_hover == 3 || d.gizmo_drag == 3 {
-            (0x00ff_4040, 0x0040_ff40, 0x00a0_c0ff)
-        } else {
-            (0x00ff_4040, 0x0040_ff40, 0x0050_70ff)
-        };
-        draw_ring(fb, 0, c0, cyw, syw, cp, sp);
-        draw_ring(fb, 1, c1, cyw, syw, cp, sp);
-        draw_ring(fb, 2, c2, cyw, syw, cp, sp);
+        if d.gizmo_enabled {
+            let (c0, c1, c2) = if d.gizmo_hover == 1 || d.gizmo_drag == 1 {
+                (0x00ff_9898u32, 0x0040_ff40, 0x0050_70ff)
+            } else if d.gizmo_hover == 2 || d.gizmo_drag == 2 {
+                (0x00ff_4040, 0x0098_ff98, 0x0050_70ff)
+            } else if d.gizmo_hover == 3 || d.gizmo_drag == 3 {
+                (0x00ff_4040, 0x0040_ff40, 0x00a0_c0ff)
+            } else {
+                (0x00ff_4040, 0x0040_ff40, 0x0050_70ff)
+            };
+            draw_ring(fb, 0, c0, cyw, syw, cp, sp);
+            draw_ring(fb, 1, c1, cyw, syw, cp, sp);
+            draw_ring(fb, 2, c2, cyw, syw, cp, sp);
+        }
 
         let t_ui = unsafe { core::arch::x86_64::_rdtsc() };
-        draw_corner_gizmo(fb, d, cyw, syw, cp, sp);
+        if d.gizmo_enabled {
+            draw_corner_gizmo(fb, d, cyw, syw, cp, sp);
+        }
         draw_taskbar(fb, d);
         draw_cmd_result(fb, d);
         draw_popup(fb, d);
