@@ -58,8 +58,22 @@ use x86_64::{PhysAddr, VirtAddr};
 // 4K/8K were deliberately NOT wired in: at 17x/69x pixels they would reproduce (or
 // worsen) the ~2.6 FPS stall that fix resolved, and their linear framebuffers (33MB/
 // 133MB) exceed default QEMU std-vga VRAM (~16MB) — would need run-arg changes too.
-const W: usize = 1920;
-const H: usize = 1080;
+//
+// 2026-08-12: dropped from 1920x1080 to 1280x720 (2.25x fewer pixels) as a stopgap
+// for reported mouse/drag responsiveness -- the WC-MTRR fix (see crate::mtrr) cut
+// blit time ~30% but left a ~18-20ms/frame floor; real-session DRAGDBG logs showed
+// press coordinates landing nowhere near any sphere even after halving cursor
+// sensitivity, consistent with the render rate (not the sensitivity scalar) being
+// the dominant cause -- at ~20-30ms/frame, several real PS/2 packets coalesce into
+// one big cursor jump before the user ever sees where it landed. Cutting pixel count
+// lowers fill+sphere+blit proportionally without touching the fill/blit boundary
+// logic (unlike dirty-rectangle tracking, which was scoped and then deliberately not
+// attempted this session -- ropes to a distant, stationary node sweep a region a
+// fixed margin around the dragged node doesn't safely bound, and getting that
+// correct needs visual verification this session didn't have time for). Revert to
+// 1920x1080 (or pursue dirty-rect properly) if sharpness matters more than this.
+const W: usize = 1280;
+const H: usize = 720;
 const PIXELS: usize = W * H;
 const BG: u32 = 0x0a0a12;
 const MAXN: usize = 128;
@@ -87,11 +101,32 @@ const BTN_H: i32 = 24;
 /// the on-screen cursor (the orbit-drag camera below reads the raw deltas
 /// directly and is independently tuned — not affected by this constant).
 /// Each PS/2 packet reports a small per-event integer delta, so a 1:1
-/// mapping made crossing the 800px-wide screen take a long physical sweep
-/// ("too low" sensitivity). 3x triples on-screen travel per physical
-/// movement while staying easy to land on small targets (buttons, swatches,
-/// gizmo tips); retune here if it ever feels too twitchy or still sluggish.
-const MOUSE_SENSITIVITY: f32 = 3.0;
+/// mapping made crossing the screen take a long physical sweep ("too low"
+/// sensitivity).
+///
+/// Tuning history (2026-08-12, same session): 3.0 -> 1.5 (a DRAGDBG press
+/// log landed at the extreme screen edge on the first drag attempt, at
+/// the OLD ~20-35ms/frame render rate where several real PS/2 packets
+/// coalesce into one big jump before a frame is ever drawn -- high
+/// sensitivity at a slow render rate overshoots regardless of the
+/// multiplier's own value) -> 4.0, after cutting W/H to 1280x720 dropped
+/// frame time to ~10-12ms and direct feedback wanted native-Windows-level
+/// speed. CONFIRMED WORKING at 4.0: a DRAGDBG log shows a press landing
+/// directly on a sphere (hit=7, not -1) followed by many update lines
+/// with px continuously tracking real mdx/mdy, including a large swipe
+/// (mdx=-35) that stayed controllable. Tried 8.0 next (explicit ask to
+/// push higher) -- objectively worse: all three DRAGDBG presses in that
+/// session missed (two landed in the taskbar zone, one overshot to the
+/// extreme corner cur=(1279.0,0.0)), and subjective feedback still read
+/// as "doesn't track the hand" even at 2x the confirmed-good value.
+/// Reverted to 4.0 -- the practical ceiling for scalar tuning alone. The
+/// remaining gap to native-Windows feel is architectural (PS/2 relative
+/// deltas coalesced at frame rate, not a multiplier problem) -- see
+/// crate::mtrr's doc comment and this file's W/H comment for the related
+/// frame-rate work; a real fix needs decoupling cursor updates from full-
+/// scene rendering or an absolute-position input device, both out of
+/// scope for a same-session tuning pass.
+const MOUSE_SENSITIVITY: f32 = 4.0;
 
 // ── Node/rope color palette ─────────────────────────────────────────────────
 // 0=RED 1=WHITE 2=CYAN 3=GOLD
