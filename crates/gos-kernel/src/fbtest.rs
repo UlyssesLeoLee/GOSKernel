@@ -324,6 +324,18 @@ fn setup_framebuffer() -> Option<*mut u32> {
         i += 1;
     }
     crate::raw_serial_println(format_args!("fb: vbe {}x{}x32 lfb={:#x} mapped {} pages", W, H, lfb_phys, pages));
+
+    // The MOVNTDQ blit in render_frame (search "Non-temporal blit") only
+    // gets real streaming-store throughput on Write-Combining memory --
+    // see crate::mtrr's own doc comment for the measured cost of skipping
+    // this (~25-35ms/frame). Best-effort: the framebuffer still works
+    // correctly, just slowly, if this can't find a free MTRR slot.
+    let wc_ok = unsafe { crate::mtrr::mark_write_combining(lfb_phys, bytes) };
+    crate::raw_serial_println(format_args!(
+        "fb: LFB write-combining MTRR {}",
+        if wc_ok { "armed" } else { "unavailable, blit stays uncached" }
+    ));
+
     Some(FB_VIRT_BASE as *mut u32)
 }
 

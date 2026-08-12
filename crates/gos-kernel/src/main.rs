@@ -6,6 +6,7 @@ extern crate alloc;
 mod builtin_bundle;
 mod fbtest;
 mod kfont;
+mod mtrr;
 mod ring3;
 mod ring3_probe;
 
