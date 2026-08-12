@@ -1770,7 +1770,13 @@ pub fn render_frame() {
                     d.pitch = (d.pitch + mdy as f32 * 0.012).clamp(-1.4, 1.4);
                 }
             }
-        } else if !d.popup_vis {
+        } else if !d.popup_vis && !ndrag {
+            // Gated on !ndrag too: without this, auto-spin kept advancing
+            // d.yaw every frame *during* a node drag -- the dragged node
+            // moved correctly, but the whole camera kept turning under it
+            // at the same time, which reads as "dragging still rotates the
+            // view" even though node_drag/ndrag were dispatching correctly.
+            //
             // Gate auto-spin on PIT ticks so the spin rate is frame-rate independent.
             // PIT runs at 120 Hz → spin = 0.003 × 120 ≈ 0.36 rad/s regardless of FPS.
             let ct = k_pit::get_ticks() as u64;
