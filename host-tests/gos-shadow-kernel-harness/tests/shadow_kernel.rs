@@ -94,6 +94,7 @@ const DRIVER: ModuleDescriptor = ModuleDescriptor {
     entry: ModuleEntryPoint::Native(QUIET_ENTRY),
     signature: None,
     flags: 0,
+    image_bytes: &[],
 };
 
 const SERVICE: ModuleDescriptor = ModuleDescriptor {
@@ -111,6 +112,7 @@ const SERVICE: ModuleDescriptor = ModuleDescriptor {
     entry: ModuleEntryPoint::Native(QUIET_ENTRY),
     signature: None,
     flags: 0,
+    image_bytes: &[],
 };
 
 /// Boot a small two-module system the same way `kernel_main` boots the real

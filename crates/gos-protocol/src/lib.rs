@@ -1498,6 +1498,16 @@ pub struct ModuleDescriptor {
     /// (`flags: 0`) reads back as `Privilege::Kernel` — zero source
     /// breakage.
     pub flags: u64,
+    /// ADR-019 §五 Phase 1 — the loaded image bytes `segments` describes
+    /// offsets into (the same buffer `gos_loader::gosmod::load_etdyn`
+    /// wrote), needed later at `map_module` time to populate a domain's
+    /// image window (`k_vmm::map_module_segments`'s own `image_bytes`
+    /// parameter). Empty for every `Builtin` descriptor -- compiled-in
+    /// modules have no runtime image to carry, they ARE the kernel
+    /// binary. New trailing field with a default (`&[]`), so every
+    /// pre-existing descriptor is unaffected (ADR-015 minor-bump
+    /// checklist rule 2).
+    pub image_bytes: &'static [u8],
 }
 
 /// Phase E.3 — execution-level privilege a module's instances run at.
@@ -1569,6 +1579,7 @@ impl ModuleDescriptor {
             entry: ModuleEntryPoint::NONE,
             signature: None,
             flags: 0,
+            image_bytes: &[],
         }
     }
 }

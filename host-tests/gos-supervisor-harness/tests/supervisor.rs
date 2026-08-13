@@ -118,6 +118,7 @@ const PROVIDER: ModuleDescriptor = ModuleDescriptor {
     entry: ModuleEntryPoint::Native(TEST_ENTRY),
     signature: None,
     flags: 0,
+    image_bytes: &[],
 };
 
 const MISSING_DEPS: &[ModuleDependencySpec] = &[ModuleDependencySpec {
@@ -140,6 +141,7 @@ const CONSUMER: ModuleDescriptor = ModuleDescriptor {
     entry: ModuleEntryPoint::NONE,
     signature: None,
     flags: 0,
+    image_bytes: &[],
 };
 
 fn reset_state() {
@@ -368,6 +370,7 @@ fn incompatible_module_abi_version_is_rejected_at_bring_up() {
         entry: ModuleEntryPoint::Native(TEST_ENTRY),
         signature: None,
         flags: 0,
+        image_bytes: &[],
     };
 
     let handle = install_module(FUTURE_MAJOR_ABI).expect("install does not check abi");
@@ -414,6 +417,7 @@ fn rolled_back_module_can_be_retried_after_dependency_is_installed() {
         entry: ModuleEntryPoint::NONE,
         signature: None,
         flags: 0,
+        image_bytes: &[],
     };
     install_module(PROVIDED_DEP).expect("install missing dependency");
 
@@ -610,6 +614,7 @@ fn signature_gate_honours_security_policy() {
         entry: ModuleEntryPoint::Native(TEST_ENTRY),
         signature: Some(SIG),
         flags: 0,
+        image_bytes: &[],
     };
 
     unsafe extern "C" fn always_reject(
@@ -715,6 +720,7 @@ fn user_level_module_is_rejected_at_start() {
         entry: ModuleEntryPoint::Native(TEST_ENTRY),
         signature: None,
         flags: MODULE_FLAG_USER,
+        image_bytes: &[],
     };
 
     let user_module = install_module(USER_MODULE).expect("install");

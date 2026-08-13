@@ -1210,6 +1210,7 @@ const fn module_descriptor_with_flags(
         entry: ModuleEntryPoint::NONE,
         signature: None,
         flags,
+        image_bytes: &[],
     }
 }
 

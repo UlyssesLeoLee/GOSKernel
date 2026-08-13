@@ -11,8 +11,10 @@ use gos_protocol::{
     ControlPlaneMessageKind, DomainId, EndpointId, ExecutionLaneClass, GraphEdgeDirection,
     GraphEdgeSummary, GraphSnapshot,
     HeapQuota, ImportSpec, LeaseEpoch, ModuleAbiV1, ModuleCallStatus, ModuleDescriptor,
-    ModuleEntryPoint, ModuleFaultPolicy, ModuleHandle, ModuleId, ModuleLifecycle,
+    ModuleEntryPoint, ModuleFaultPolicy, ModuleHandle, ModuleId, ModuleImageFormat,
+    ModuleImageSegment, ModuleLifecycle, ModuleSegmentKind,
     ModuleMessage, NodeId, NodeInstanceId, NodeInstanceLifecycle, NodeTemplateId,
+    MODULE_FLAG_USER,
     PermissionSpec, PluginId, PreemptPolicy, ResourceId, ResourceLease, RuntimeEdgeType, SpawnPolicy,
     RESOURCE_BLOCK_DEVICE, RESOURCE_DISPLAY_CONSOLE, RESOURCE_FILE_HANDLE,
     RESOURCE_FRAME_ALLOC, RESOURCE_GPU_ACCEL, RESOURCE_GPU_MEMORY,
@@ -3047,6 +3049,200 @@ pub unsafe fn ring3_enter_domain(domain_root: u64, entry_va: u64, stack_top: u64
     Ok(())
 }
 
+// ── ADR-019 §五 Phase 1, steps B/C — install a runtime-parsed ELF module ───
+//
+// `install_module` takes a compile-time-const `ModuleDescriptor` -- the
+// shape all 23 builtins use. A module loaded from bytes at runtime has no
+// natural `'static` home for its `segments`/`image_bytes` fields, both of
+// which `ModuleDescriptor` requires as `&'static`. These pools are small,
+// fixed-size, append-only (same "definite upper bound, linear scan" style
+// as `MAX_NODES` elsewhere in this codebase) -- real, documented limits,
+// not placeholders: entries are never reclaimed even after a module
+// unloads, so a production-scale version would need refcounted
+// reclamation, not attempted here.
+
+const MAX_LOADED_MODULES: usize = 8;
+const MAX_LOADED_IMAGE_BYTES: usize = 16 * 1024;
+
+#[derive(Clone, Copy)]
+struct SegmentPoolSlot {
+    used: bool,
+    count: usize,
+    segments: [ModuleImageSegment; gos_loader::gosmod::MAX_LOAD_SEGMENTS],
+}
+
+impl SegmentPoolSlot {
+    const EMPTY: Self = Self {
+        used: false,
+        count: 0,
+        segments: [ModuleImageSegment::EMPTY; gos_loader::gosmod::MAX_LOAD_SEGMENTS],
+    };
+}
+
+static SEGMENT_POOL: Mutex<[SegmentPoolSlot; MAX_LOADED_MODULES]> =
+    Mutex::new([SegmentPoolSlot::EMPTY; MAX_LOADED_MODULES]);
+
+#[derive(Clone, Copy)]
+struct ImageBytesSlot {
+    used: bool,
+    len: usize,
+    bytes: [u8; MAX_LOADED_IMAGE_BYTES],
+}
+
+impl ImageBytesSlot {
+    const EMPTY: Self = Self {
+        used: false,
+        len: 0,
+        bytes: [0u8; MAX_LOADED_IMAGE_BYTES],
+    };
+}
+
+static IMAGE_BYTES_POOL: Mutex<[ImageBytesSlot; MAX_LOADED_MODULES]> =
+    Mutex::new([ImageBytesSlot::EMPTY; MAX_LOADED_MODULES]);
+
+/// Copy `segs` into an empty pool slot and return a `'static` view of it,
+/// suitable for `ModuleDescriptor.segments`.
+///
+/// The returned reference's `'static` lifetime is sound because pool
+/// slots are append-only: once a slot is claimed and written here, no
+/// other code ever writes to it again (unload doesn't clear `used`), so
+/// an unguarded shared reference to it afterward can't observe a torn
+/// write or race with a mutation that will never happen.
+fn lease_segment_slot(segs: &[ModuleImageSegment]) -> Result<&'static [ModuleImageSegment], &'static str> {
+    if segs.len() > gos_loader::gosmod::MAX_LOAD_SEGMENTS {
+        return Err("too many segments for the pool's per-slot capacity");
+    }
+    let mut pool = SEGMENT_POOL.lock();
+    for slot in pool.iter_mut() {
+        if !slot.used {
+            slot.used = true;
+            slot.count = segs.len();
+            slot.segments[..segs.len()].copy_from_slice(segs);
+            let ptr = slot.segments.as_ptr();
+            let len = slot.count;
+            // SAFETY: see this function's own doc comment -- `slot` is
+            // never written again after this point.
+            return Ok(unsafe { core::slice::from_raw_parts(ptr, len) });
+        }
+    }
+    Err("segment pool full")
+}
+
+/// Copy `bytes` into an empty pool slot and return a `'static` view of
+/// it, suitable for `ModuleDescriptor.image_bytes`. Same append-only
+/// soundness argument as `lease_segment_slot`.
+fn lease_image_bytes_slot(bytes: &[u8]) -> Result<&'static [u8], &'static str> {
+    if bytes.len() > MAX_LOADED_IMAGE_BYTES {
+        return Err("module image too large for the pool's per-slot capacity");
+    }
+    let mut pool = IMAGE_BYTES_POOL.lock();
+    for slot in pool.iter_mut() {
+        if !slot.used {
+            slot.used = true;
+            slot.len = bytes.len();
+            slot.bytes[..bytes.len()].copy_from_slice(bytes);
+            let ptr = slot.bytes.as_ptr();
+            let len = slot.len;
+            // SAFETY: see lease_segment_slot's doc comment -- identical
+            // append-only argument.
+            return Ok(unsafe { core::slice::from_raw_parts(ptr, len) });
+        }
+    }
+    Err("image bytes pool full")
+}
+
+fn load_segment_to_image_segment(seg: &gos_loader::elf::LoadSegment) -> ModuleImageSegment {
+    let (_readable, writable, executable) = seg.perms();
+    // ModuleSegmentKind has no consumer today (verified: only the EMPTY
+    // const and a test fixture reference it) -- this is a reasonable,
+    // non-load-bearing inference from the real permission bits, not a
+    // guess that matters for correctness. map_module_segments uses
+    // seg.perms() directly for actual page protection, not this field.
+    let kind = if executable {
+        ModuleSegmentKind::Text
+    } else if writable {
+        ModuleSegmentKind::Data
+    } else {
+        ModuleSegmentKind::Rodata
+    };
+    ModuleImageSegment {
+        kind,
+        virt_addr: seg.virt_addr,
+        mem_len: seg.mem_len,
+        file_offset: seg.file_offset,
+        file_len: seg.file_len,
+        flags: seg.flags as u64,
+    }
+}
+
+/// ADR-019 §五 Phase 1 — install a module from a raw ELF byte buffer
+/// (an in-memory `.gosmod`, not yet read from a real filesystem -- F.5
+/// is a separate, later phase). Parses and validates the ELF header +
+/// program headers *only* -- deliberately does NOT lay out or apply
+/// relocations here (`gos_loader::gosmod::load_etdyn`'s other job):
+/// relocations are `image_base`-relative, and the real `image_base`
+/// isn't known until `map_module` actually builds this module's domain
+/// (`Supervisor::build_domain`'s `DOMAIN_BASE + (domain_id-1)*STRIDE`
+/// addressing). Doing the full lay-out-and-relocate pass now, against a
+/// placeholder base, would bake in the wrong addresses. `map_module`'s
+/// `Loaded`-format branch (Phase 1 step D) is where `load_etdyn` actually
+/// runs, once the domain -- and therefore the real `image_base` -- exists.
+///
+/// Returns the freshly installed module's handle on success. The raw
+/// ELF bytes and parsed segment metadata are copied into the fixed-size
+/// pools above; `image_bytes` may be dropped/reused by the caller once
+/// this returns.
+pub fn install_loaded_module(image_bytes: &[u8]) -> Result<ModuleHandle, SupervisorError> {
+    let parsed = gos_loader::elf::parse(image_bytes).map_err(|_| SupervisorError::ModuleRejected)?;
+
+    let mut raw_segments = [gos_loader::elf::LoadSegment {
+        virt_addr: 0,
+        mem_len: 0,
+        file_offset: 0,
+        file_len: 0,
+        flags: 0,
+    }; gos_loader::gosmod::MAX_LOAD_SEGMENTS];
+    let mut count = 0usize;
+    let mut overflow = false;
+    parsed.for_each_load_segment(|seg| {
+        if count >= gos_loader::gosmod::MAX_LOAD_SEGMENTS {
+            overflow = true;
+            return;
+        }
+        raw_segments[count] = seg;
+        count += 1;
+    });
+    if overflow {
+        return Err(SupervisorError::ModuleRejected);
+    }
+
+    let mut converted = [ModuleImageSegment::EMPTY; gos_loader::gosmod::MAX_LOAD_SEGMENTS];
+    for i in 0..count {
+        converted[i] = load_segment_to_image_segment(&raw_segments[i]);
+    }
+    let segments = lease_segment_slot(&converted[..count]).map_err(|_| SupervisorError::ModuleRejected)?;
+    let leased_image_bytes = lease_image_bytes_slot(image_bytes).map_err(|_| SupervisorError::ModuleRejected)?;
+
+    let descriptor = ModuleDescriptor {
+        abi_version: MODULE_ABI_VERSION,
+        module_id: ModuleId::from_ascii("MOD.LOADED"),
+        name: "loaded",
+        version: 1,
+        image_format: ModuleImageFormat::ElfShared,
+        fault_policy: ModuleFaultPolicy::Manual,
+        dependencies: &[],
+        permissions: &[],
+        exports: &[],
+        imports: &[],
+        segments,
+        entry: ModuleEntryPoint::Loaded { entry_offset: parsed.entry_offset },
+        signature: None,
+        flags: MODULE_FLAG_USER,
+        image_bytes: leased_image_bytes,
+    };
+    SUPERVISOR.lock().install_descriptor(descriptor)
+}
+
 pub fn install_module(descriptor: ModuleDescriptor) -> Result<ModuleHandle, SupervisorError> {
     SUPERVISOR.lock().install_descriptor(descriptor)
 }
@@ -3828,6 +4024,7 @@ mod tests {
         entry: ModuleEntryPoint::Native(TEST_ENTRY),
         signature: None,
         flags: 0,
+        image_bytes: &[],
     };
 
     const CONSUMER_DEPS: &[gos_protocol::ModuleDependencySpec] = &[gos_protocol::ModuleDependencySpec {
@@ -3850,6 +4047,7 @@ mod tests {
         entry: ModuleEntryPoint::NONE,
         signature: None,
         flags: 0,
+        image_bytes: &[],
     };
 
     fn reset_counts() {
