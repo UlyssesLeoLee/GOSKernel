@@ -40,7 +40,7 @@ use std::sync::Mutex;
 use gos_cypher_mut::{apply_mutation, CypherMutation, MutationDispatcher, ReceptiveEdgeKind};
 use gos_protocol::{
     derive_edge_id, derive_edge_vector, derive_node_id, EntryPolicy, ExecutorId, GraphEdgeSummary,
-    ModuleAbiV1, ModuleCallStatus, ModuleDescriptor, ModuleEntry, ModuleFaultPolicy, ModuleHandle,
+    ModuleAbiV1, ModuleCallStatus, ModuleDescriptor, ModuleEntry, ModuleEntryPoint, ModuleFaultPolicy, ModuleHandle,
     ModuleId, ModuleImageFormat, ModuleImageSegment, ModuleSegmentKind, NodeId, NodeSpec,
     PluginId, RuntimeEdgeType, RuntimeNodeType, VectorAddress, MODULE_ABI_VERSION,
 };
@@ -91,7 +91,7 @@ const DRIVER: ModuleDescriptor = ModuleDescriptor {
     exports: &[],
     imports: &[],
     segments: SEGMENTS,
-    entry: QUIET_ENTRY,
+    entry: ModuleEntryPoint::Native(QUIET_ENTRY),
     signature: None,
     flags: 0,
 };
@@ -108,7 +108,7 @@ const SERVICE: ModuleDescriptor = ModuleDescriptor {
     exports: &[],
     imports: &[],
     segments: SEGMENTS,
-    entry: QUIET_ENTRY,
+    entry: ModuleEntryPoint::Native(QUIET_ENTRY),
     signature: None,
     flags: 0,
 };

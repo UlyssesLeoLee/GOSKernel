@@ -3,12 +3,14 @@
 use core::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
 #[cfg(test)]
 use core::sync::atomic::AtomicUsize;
+#[cfg(test)]
+use gos_protocol::ModuleEntry;
 
 use gos_protocol::{
     abi_compatible, fixed_bytes_16, CapabilitySpec, CapabilityToken, ClaimId, ClaimPolicy,
     ControlPlaneMessageKind, DomainId, EndpointId, ExecutionLaneClass, GraphSnapshot,
     HeapQuota, ImportSpec, LeaseEpoch, ModuleAbiV1, ModuleCallStatus, ModuleDescriptor,
-    ModuleEntry, ModuleFaultPolicy, ModuleHandle, ModuleId, ModuleLifecycle,
+    ModuleEntryPoint, ModuleFaultPolicy, ModuleHandle, ModuleId, ModuleLifecycle,
     ModuleMessage, NodeId, NodeInstanceId, NodeInstanceLifecycle, NodeTemplateId,
     PermissionSpec, PluginId, PreemptPolicy, ResourceId, ResourceLease, SpawnPolicy,
     RESOURCE_BLOCK_DEVICE, RESOURCE_DISPLAY_CONSOLE, RESOURCE_FILE_HANDLE,
@@ -302,10 +304,10 @@ impl ModuleSource {
         }
     }
 
-    fn entry(&self) -> ModuleEntry {
+    fn entry_point(&self) -> ModuleEntryPoint {
         match *self {
             Self::Descriptor(descriptor) => descriptor.entry,
-            Self::Empty => ModuleEntry::NONE,
+            Self::Empty => ModuleEntryPoint::NONE,
         }
     }
 
@@ -1355,14 +1357,39 @@ impl Supervisor {
         }
     }
 
+    /// ADR-019 §五 item 5 — ring3 entry into a loaded ELF module's image.
+    /// Deliberately unimplemented: a standalone attempt at this exact
+    /// transition (a second `enter_ring3`-shaped naked-asm trampoline
+    /// living in this crate, since it cannot depend on `gos-kernel`)
+    /// hung on real QEMU boot before `iretq`, root cause not found after
+    /// multiple serial-diagnostic rounds -- see the ADR's own §五 item 5
+    /// text for the full trail. Read that before wiring this; don't
+    /// re-derive the diagnosis from scratch. `entry_offset` is relative
+    /// to the module's domain `image_base` (see `ModuleEntryPoint::Loaded`).
+    fn enter_loaded_module(
+        &mut self,
+        _handle: ModuleHandle,
+        _instance_id: NodeInstanceId,
+        _entry_offset: u64,
+    ) -> Result<(), SupervisorError> {
+        Err(SupervisorError::ModuleRejected)
+    }
+
     fn instantiate_module(&mut self, handle: ModuleHandle) -> Result<(), SupervisorError> {
         let slot = self.find_module_slot(handle)?;
         if self.modules[slot].state != ModuleLifecycle::Mapped {
             return Err(SupervisorError::InvalidState);
         }
-        let entry = self.modules[slot].source.entry();
         let instance_id = self.ensure_primary_instance(handle)?;
-        self.call_entry(handle, instance_id, entry.module_init)?;
+        match self.modules[slot].source.entry_point() {
+            ModuleEntryPoint::Native(entry) => {
+                self.call_entry(handle, instance_id, entry.module_init)?;
+            }
+            // ADR-019 §五 item 5: a loaded ELF process has one ring3
+            // entry point (start_module below), not separate lifecycle
+            // callbacks -- module_init is a no-op for it.
+            ModuleEntryPoint::Loaded { .. } => {}
+        }
         self.modules[slot].state = ModuleLifecycle::Instantiated;
         Ok(())
     }
@@ -1402,9 +1429,20 @@ impl Supervisor {
             self.map_module(handle)?;
             self.instantiate_module(handle)?;
         }
-        let entry = self.modules[slot].source.entry();
         let instance_id = self.ensure_primary_instance(handle)?;
-        self.call_entry(handle, instance_id, entry.module_start)?;
+        match self.modules[slot].source.entry_point() {
+            ModuleEntryPoint::Native(entry) => {
+                self.call_entry(handle, instance_id, entry.module_start)?;
+            }
+            // Unreachable today: the Privilege::User check above already
+            // rejects every module that could carry a Loaded entry point
+            // (see ModuleEntryPoint's doc comment). Wired ahead of that
+            // gate lifting so the real dispatch is a drop-in, not a
+            // redesign -- see ADR-019 §五 item 5 before implementing it.
+            ModuleEntryPoint::Loaded { entry_offset } => {
+                self.enter_loaded_module(handle, instance_id, entry_offset)?;
+            }
+        }
         let _ = self.enqueue_ready_instance(instance_id);
         self.publish_exports(handle)?;
         // Propagate instance identity into the runtime so dispatched
@@ -1548,9 +1586,13 @@ impl Supervisor {
         ) {
             return Err(SupervisorError::InvalidState);
         }
-        let entry = self.modules[slot].source.entry();
         let instance_id = self.primary_instance_for_module(handle).unwrap_or(NodeInstanceId::ZERO);
-        self.call_entry(handle, instance_id, entry.module_stop)?;
+        if let ModuleEntryPoint::Native(entry) = self.modules[slot].source.entry_point() {
+            self.call_entry(handle, instance_id, entry.module_stop)?;
+        }
+        // ModuleEntryPoint::Loaded: no module_stop callback (ADR-019's
+        // POSIX-process model) -- teardown below (revoke/drain/unmap)
+        // handles it uniformly regardless of image_format.
         self.modules[slot].state = ModuleLifecycle::Quiescing;
         self.revoke_capabilities(handle);
         self.drain_messages(handle);
@@ -3632,7 +3674,7 @@ mod tests {
         exports: TEST_EXPORTS,
         imports: &[],
         segments: TEST_SEGMENTS,
-        entry: TEST_ENTRY,
+        entry: ModuleEntryPoint::Native(TEST_ENTRY),
         signature: None,
         flags: 0,
     };
@@ -3654,7 +3696,7 @@ mod tests {
         exports: &[],
         imports: TEST_IMPORTS,
         segments: TEST_SEGMENTS,
-        entry: ModuleEntry::NONE,
+        entry: ModuleEntryPoint::NONE,
         signature: None,
         flags: 0,
     };

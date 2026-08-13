@@ -6,7 +6,7 @@ use std::sync::{
 use gos_protocol::{
     CapabilitySpec, ClaimId, ClaimPolicy, DomainId, ExecutionLaneClass, LeaseEpoch,
     ModuleAbiV1, ModuleCallStatus, ModuleDependencySpec, ModuleDescriptor, ModuleEntry,
-    ModuleFaultPolicy, ModuleHandle, ModuleId, ModuleImageFormat, ModuleImageSegment,
+    ModuleEntryPoint, ModuleFaultPolicy, ModuleHandle, ModuleId, ModuleImageFormat, ModuleImageSegment,
     ModuleLifecycle, ModuleSegmentKind, NodeInstanceId, PreemptPolicy, RESOURCE_DISPLAY_CONSOLE,
     MODULE_ABI_VERSION,
 };
@@ -115,7 +115,7 @@ const PROVIDER: ModuleDescriptor = ModuleDescriptor {
     exports: TEST_EXPORTS,
     imports: &[],
     segments: TEST_SEGMENTS,
-    entry: TEST_ENTRY,
+    entry: ModuleEntryPoint::Native(TEST_ENTRY),
     signature: None,
     flags: 0,
 };
@@ -137,7 +137,7 @@ const CONSUMER: ModuleDescriptor = ModuleDescriptor {
     exports: &[],
     imports: &[],
     segments: TEST_SEGMENTS,
-    entry: ModuleEntry::NONE,
+    entry: ModuleEntryPoint::NONE,
     signature: None,
     flags: 0,
 };
@@ -365,7 +365,7 @@ fn incompatible_module_abi_version_is_rejected_at_bring_up() {
         exports: &[],
         imports: &[],
         segments: TEST_SEGMENTS,
-        entry: TEST_ENTRY,
+        entry: ModuleEntryPoint::Native(TEST_ENTRY),
         signature: None,
         flags: 0,
     };
@@ -411,7 +411,7 @@ fn rolled_back_module_can_be_retried_after_dependency_is_installed() {
         exports: &[],
         imports: &[],
         segments: TEST_SEGMENTS,
-        entry: ModuleEntry::NONE,
+        entry: ModuleEntryPoint::NONE,
         signature: None,
         flags: 0,
     };
@@ -607,7 +607,7 @@ fn signature_gate_honours_security_policy() {
         exports: &[],
         imports: &[],
         segments: TEST_SEGMENTS,
-        entry: TEST_ENTRY,
+        entry: ModuleEntryPoint::Native(TEST_ENTRY),
         signature: Some(SIG),
         flags: 0,
     };
@@ -712,7 +712,7 @@ fn user_level_module_is_rejected_at_start() {
         exports: &[],
         imports: &[],
         segments: TEST_SEGMENTS,
-        entry: TEST_ENTRY,
+        entry: ModuleEntryPoint::Native(TEST_ENTRY),
         signature: None,
         flags: MODULE_FLAG_USER,
     };

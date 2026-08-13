@@ -1359,6 +1359,39 @@ impl ModuleEntry {
     };
 }
 
+/// ADR-019 §五 item 5 — how a module's entry point is invoked, split by
+/// `image_format`.  `ModuleEntry`'s fields are real Rust function
+/// pointers compiled into the kernel binary: correct for
+/// `ModuleImageFormat::Builtin`, but meaningless for a
+/// `ElfReloc`/`ElfShared` image, whose "entry" is a virtual address
+/// inside a *runtime-loaded*, per-domain-isolated image that can only be
+/// reached via a Ring 3 + CR3-switch transition, not a direct call.
+///
+/// No live code path constructs `Loaded` yet — the ring3 dispatch it
+/// names (`Supervisor::enter_loaded_module`) is a documented stub
+/// pending a fresh attempt at the boot hang recorded in the ADR's own
+/// §五 item 5 entry. This type exists so that work can land as "wire the
+/// dispatch" instead of "redesign the descriptor shape" when it resumes.
+#[derive(Clone, Copy)]
+pub enum ModuleEntryPoint {
+    /// Ring 0, direct-call lifecycle callbacks. The only valid shape for
+    /// `ModuleImageFormat::Builtin`.
+    Native(ModuleEntry),
+    /// Ring 3 entry into a loaded ELF image
+    /// (`ModuleImageFormat::ElfReloc`/`ElfShared`). `entry_offset` is
+    /// relative to the domain's `image_base`; the supervisor resolves
+    /// the absolute VA once the domain is mapped and enters it through
+    /// the ring3 trampoline instead of calling it directly. A loaded
+    /// process has one entry point, not separate init/start/stop/
+    /// suspend/resume callbacks (ADR-019's POSIX-process model), so
+    /// there is no `ModuleEntry` payload here.
+    Loaded { entry_offset: u64 },
+}
+
+impl ModuleEntryPoint {
+    pub const NONE: Self = Self::Native(ModuleEntry::NONE);
+}
+
 #[derive(Clone, Copy)]
 pub struct ModuleDescriptor {
     pub abi_version: u32,
@@ -1372,7 +1405,7 @@ pub struct ModuleDescriptor {
     pub exports: &'static [CapabilitySpec],
     pub imports: &'static [ImportSpec],
     pub segments: &'static [ModuleImageSegment],
-    pub entry: ModuleEntry,
+    pub entry: ModuleEntryPoint,
     pub signature: Option<&'static [u8]>,
     /// Bit-packed module attributes.
     ///
@@ -1452,7 +1485,7 @@ impl ModuleDescriptor {
             exports: &[],
             imports: &[],
             segments: &[],
-            entry: ModuleEntry::NONE,
+            entry: ModuleEntryPoint::NONE,
             signature: None,
             flags: 0,
         }
