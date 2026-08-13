@@ -336,6 +336,15 @@ impl ModuleSource {
             Self::Empty => DEFAULT_IMAGE_WINDOW,
         }
     }
+
+    /// ADR-019 §五 Phase 1 step D — the raw ELF bytes `install_loaded_module`
+    /// leased into `IMAGE_BYTES_POOL`, empty for every `Builtin` descriptor.
+    fn image_bytes(&self) -> &'static [u8] {
+        match *self {
+            Self::Descriptor(descriptor) => descriptor.image_bytes,
+            Self::Empty => &[],
+        }
+    }
 }
 
 #[cfg(all(feature = "kernel-vmm", not(any(test, feature = "host-testing"))))]
@@ -406,6 +415,57 @@ fn create_domain_root(
     _ipc_len: u64,
 ) -> Result<u64, SupervisorError> {
     Err(SupervisorError::DomainCreateFailed)
+}
+
+/// ADR-019 §五 Phase 1 step D — max size of the *laid-out* image
+/// (post `.bss` expansion, which can be larger than the raw ELF file
+/// `MAX_LOADED_IMAGE_BYTES` bounds). Reused across calls -- `map_module`
+/// runs strictly sequentially in this single-threaded kernel, so one
+/// static scratch buffer is sound and avoids a second per-module pool
+/// for data that's only needed transiently during this one mapping step
+/// (unlike `image_bytes`/`segments`, which must outlive it).
+#[cfg(all(feature = "kernel-vmm", not(any(test, feature = "host-testing"))))]
+const MAX_LOADED_LAYOUT_BYTES: usize = 32 * 1024;
+
+#[cfg(all(feature = "kernel-vmm", not(any(test, feature = "host-testing"))))]
+static LAYOUT_SCRATCH: Mutex<[u8; MAX_LOADED_LAYOUT_BYTES]> = Mutex::new([0u8; MAX_LOADED_LAYOUT_BYTES]);
+
+/// Lay out (relocating against the domain's real `image_base`, only now
+/// known) and map a `Loaded`-format module's segments into its domain's
+/// image window with correct per-segment R/W/X permissions, overriding
+/// `create_domain_root`'s blanket mapping. No-op for `Builtin` sources
+/// (`image_bytes` is empty) or if there is nothing to load.
+#[cfg(all(feature = "kernel-vmm", not(any(test, feature = "host-testing"))))]
+fn map_loaded_segments(domain: &ModuleDomain, image_bytes: &[u8]) -> Result<(), SupervisorError> {
+    if image_bytes.is_empty() {
+        return Ok(());
+    }
+    let mut scratch = LAYOUT_SCRATCH.lock();
+    let loaded = gos_loader::gosmod::load_etdyn(image_bytes, &mut scratch[..], domain.image_base)
+        .map_err(|_| SupervisorError::DomainCreateFailed)?;
+    unsafe {
+        k_vmm::map_module_segments(
+            domain.root_table_phys,
+            domain.image_base,
+            &scratch[..loaded.image_size as usize],
+            loaded.segments(),
+        )
+        .map_err(|_| SupervisorError::DomainCreateFailed)
+    }
+}
+
+#[cfg(any(test, feature = "host-testing"))]
+fn map_loaded_segments(_domain: &ModuleDomain, _image_bytes: &[u8]) -> Result<(), SupervisorError> {
+    Ok(())
+}
+
+#[cfg(not(any(feature = "kernel-vmm", test, feature = "host-testing")))]
+fn map_loaded_segments(_domain: &ModuleDomain, image_bytes: &[u8]) -> Result<(), SupervisorError> {
+    if image_bytes.is_empty() {
+        Ok(())
+    } else {
+        Err(SupervisorError::DomainCreateFailed)
+    }
 }
 
 #[cfg(all(feature = "kernel-vmm", not(any(test, feature = "host-testing"))))]
@@ -1315,6 +1375,13 @@ impl Supervisor {
         }
         if self.modules[slot].domain.root_table_phys == 0 {
             self.modules[slot].domain = self.build_domain(source)?;
+            // ADR-019 §五 Phase 1 step D — a Loaded-format module's real
+            // image_base only exists from this point on (the domain
+            // above just claimed it); lay out + relocate + map with
+            // correct per-segment permissions now, overriding
+            // build_domain's blanket window mapping. Builtins take the
+            // early-return no-op path (image_bytes is empty for them).
+            map_loaded_segments(&self.modules[slot].domain, source.image_bytes())?;
         }
         self.modules[slot].state = ModuleLifecycle::Mapped;
         Ok(())
