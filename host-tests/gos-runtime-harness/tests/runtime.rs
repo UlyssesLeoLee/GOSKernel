@@ -3873,3 +3873,140 @@ fn manifest_edges_well_formed_accepts_self_rooted_rejects_malformed() {
     }];
     assert!(!manifest_edges_well_formed(&manifest_with(FOREIGN_FROM)));
 }
+
+// ADR-019 §四 — sigprocmask/sigaction process-local state. `post_posix_signal`
+// routes through the same high-priority `control_signal_queue` as
+// `Signal::Terminate`, so `drain_control_signal()` is the observation point
+// for every test below (matches gos_runtime::drain_control_signal's own doc
+// comment: pops `control_signal_queue` specifically, not the data-signal queue).
+
+#[test]
+fn sigaction_round_trips_and_defaults_to_default_disposition() {
+    use gos_protocol::{SigDisposition, SIGKILL, SIGUSR1};
+
+    let _guard = TEST_LOCK.lock().expect("test lock");
+    install_test_node();
+    let node_id = TEST_NODE_SPECS[0].node_id;
+
+    // Never explicitly set -> Default.
+    assert_eq!(gos_runtime::sigaction_get(node_id, SIGUSR1), Ok(SigDisposition::Default));
+
+    gos_runtime::sigaction_set(node_id, SIGUSR1, SigDisposition::Catch).expect("set Catch");
+    assert_eq!(gos_runtime::sigaction_get(node_id, SIGUSR1), Ok(SigDisposition::Catch));
+
+    gos_runtime::sigaction_set(node_id, SIGUSR1, SigDisposition::Ignore).expect("overwrite Ignore");
+    assert_eq!(gos_runtime::sigaction_get(node_id, SIGUSR1), Ok(SigDisposition::Ignore));
+
+    // SIGKILL's disposition can never be changed, matching real POSIX
+    // sigaction(SIGKILL, ...) == EINVAL.
+    assert!(gos_runtime::sigaction_set(node_id, SIGKILL, SigDisposition::Ignore).is_err());
+}
+
+#[test]
+fn sigprocmask_block_unblock_setmask_returns_previous_mask() {
+    use gos_protocol::{SigProcMaskHow, SIGKILL, SIGSTOP, SIGTERM, SIGUSR1};
+
+    let _guard = TEST_LOCK.lock().expect("test lock");
+    install_test_node();
+    let node_id = TEST_NODE_SPECS[0].node_id;
+
+    let sigterm_bit = 1u64 << (SIGTERM - 1);
+    let sigusr1_bit = 1u64 << (SIGUSR1 - 1);
+
+    let old = gos_runtime::sigprocmask(node_id, SigProcMaskHow::Block, sigterm_bit).expect("block");
+    assert_eq!(old, 0, "starts unmasked");
+
+    let old = gos_runtime::sigprocmask(node_id, SigProcMaskHow::Block, sigusr1_bit).expect("block2");
+    assert_eq!(old, sigterm_bit, "Block adds to the existing mask, doesn't replace it");
+
+    let old = gos_runtime::sigprocmask(node_id, SigProcMaskHow::Unblock, sigterm_bit).expect("unblock");
+    assert_eq!(old, sigterm_bit | sigusr1_bit);
+
+    let old = gos_runtime::sigprocmask(node_id, SigProcMaskHow::SetMask, 0).expect("setmask");
+    assert_eq!(old, sigusr1_bit, "only SIGUSR1 was still blocked after the Unblock above");
+
+    // SIGKILL/SIGSTOP's bits are silently forced clear even via a bulk
+    // SetMask that names them -- matches real POSIX (masking them is a
+    // harmless no-op, not an error, unlike sigaction on them).
+    let all_bits = u64::MAX;
+    gos_runtime::sigprocmask(node_id, SigProcMaskHow::SetMask, all_bits).expect("setmask all");
+    let readback = gos_runtime::sigprocmask(node_id, SigProcMaskHow::SetMask, 0).expect("readback");
+    assert_eq!(readback & (1u64 << (SIGKILL - 1)), 0, "SIGKILL bit forced clear");
+    assert_eq!(readback & (1u64 << (SIGSTOP - 1)), 0, "SIGSTOP bit forced clear");
+}
+
+#[test]
+fn post_posix_signal_dropped_when_ignored() {
+    use gos_protocol::{SigDisposition, SIGUSR1};
+
+    let _guard = TEST_LOCK.lock().expect("test lock");
+    install_test_node();
+    let node_id = TEST_NODE_SPECS[0].node_id;
+
+    while gos_runtime::drain_control_signal().is_some() {}
+    gos_runtime::sigaction_set(node_id, SIGUSR1, SigDisposition::Ignore).expect("set Ignore");
+
+    gos_runtime::post_posix_signal(TEST_VECTOR, SIGUSR1).expect("post");
+    assert!(
+        gos_runtime::drain_control_signal().is_none(),
+        "an Ignore-disposition signal must never reach the dispatch queue"
+    );
+}
+
+#[test]
+fn post_posix_signal_blocked_then_delivered_on_unblock() {
+    use gos_protocol::{Signal, SigProcMaskHow, SIGTERM};
+
+    let _guard = TEST_LOCK.lock().expect("test lock");
+    install_test_node();
+    let node_id = TEST_NODE_SPECS[0].node_id;
+
+    while gos_runtime::drain_control_signal().is_some() {}
+    let sigterm_bit = 1u64 << (SIGTERM - 1);
+    gos_runtime::sigprocmask(node_id, SigProcMaskHow::Block, sigterm_bit).expect("block");
+
+    gos_runtime::post_posix_signal(TEST_VECTOR, SIGTERM).expect("post while blocked");
+    assert!(
+        gos_runtime::drain_control_signal().is_none(),
+        "a blocked signal must be held pending, not delivered immediately"
+    );
+
+    // Unblocking must flush the pending signal through for real -- POSIX
+    // requires a blocked-then-unblocked signal to actually arrive.
+    gos_runtime::sigprocmask(node_id, SigProcMaskHow::Unblock, sigterm_bit).expect("unblock");
+    match gos_runtime::drain_control_signal() {
+        Some((target, Signal::Posix { number })) => {
+            assert_eq!(target, TEST_VECTOR);
+            assert_eq!(number, SIGTERM);
+        }
+        other => panic!("expected the pending SIGTERM to flush through, got {:?}", other),
+    }
+    assert!(
+        gos_runtime::drain_control_signal().is_none(),
+        "unblocking must deliver the pending signal exactly once"
+    );
+}
+
+#[test]
+fn post_posix_signal_sigkill_bypasses_mask_and_disposition() {
+    use gos_protocol::{Signal, SigDisposition, SigProcMaskHow, SIGKILL};
+
+    let _guard = TEST_LOCK.lock().expect("test lock");
+    install_test_node();
+    let node_id = TEST_NODE_SPECS[0].node_id;
+
+    while gos_runtime::drain_control_signal().is_some() {}
+    // Both of these are no-ops for SIGKILL (see sigaction_set/sigprocmask's
+    // own unmaskable handling), but assert delivery is unaffected either way.
+    let _ = gos_runtime::sigaction_set(node_id, SIGKILL, SigDisposition::Ignore);
+    gos_runtime::sigprocmask(node_id, SigProcMaskHow::SetMask, u64::MAX).expect("mask everything");
+
+    gos_runtime::post_posix_signal(TEST_VECTOR, SIGKILL).expect("post SIGKILL");
+    match gos_runtime::drain_control_signal() {
+        Some((target, Signal::Posix { number })) => {
+            assert_eq!(target, TEST_VECTOR);
+            assert_eq!(number, SIGKILL);
+        }
+        other => panic!("expected SIGKILL to bypass masking entirely, got {:?}", other),
+    }
+}

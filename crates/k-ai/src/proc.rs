@@ -69,7 +69,7 @@ pub unsafe fn process(_ctx: *mut ExecutorContext, input: Input) -> Option<Output
             }
             ExecStatus::Done
         }
-        Signal::Call { .. } | Signal::Interrupt { .. } | Signal::Terminate => {
+        Signal::Call { .. } | Signal::Interrupt { .. } | Signal::Terminate | Signal::Posix { .. } => {
             ExecStatus::Done
         }
     };

@@ -326,6 +326,15 @@ pub enum Signal {
     Data { from: u64, byte: u8 },
     Control { cmd: u8, val: u8 },
     Terminate,
+    /// ADR-019 §四 — a POSIX-style process signal (`number` is one of the
+    /// `SIG*` constants below). Distinct from `Control`: `Control`'s `cmd`
+    /// byte space is an informally-partitioned bus shared by many
+    /// unrelated subsystems (`*_CONTROL_*` constants), while a signal
+    /// number is process-lifecycle state gated by `sigprocmask`/
+    /// `sigaction` (`gos_runtime::post_posix_signal` and friends) --
+    /// conflating the two would let a future `*_CONTROL_*` constant
+    /// collide with a signal number with no compiler check to catch it.
+    Posix { number: u8 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -336,7 +345,79 @@ pub enum KernelSignalKind {
     Interrupt = 0x03,
     Data = 0x04,
     Control = 0x05,
+    Posix = 0x06,
     Terminate = 0xFF,
+}
+
+// ── POSIX signal numbers (ADR-019 §四) ──────────────────────────────────────
+// Standard Linux x86_64 numbering, so a future crates/k-libc's <signal.h>
+// needs no translation table. Only the numbers are defined here; kernel
+// default *actions* beyond SIGKILL/SIGSTOP's unmaskable status are not
+// implemented -- see gos_runtime::post_posix_signal's doc comment.
+pub const SIGHUP: u8 = 1;
+pub const SIGINT: u8 = 2;
+pub const SIGQUIT: u8 = 3;
+pub const SIGILL: u8 = 4;
+pub const SIGTRAP: u8 = 5;
+pub const SIGABRT: u8 = 6;
+pub const SIGBUS: u8 = 7;
+pub const SIGFPE: u8 = 8;
+pub const SIGKILL: u8 = 9;
+pub const SIGUSR1: u8 = 10;
+pub const SIGSEGV: u8 = 11;
+pub const SIGUSR2: u8 = 12;
+pub const SIGPIPE: u8 = 13;
+pub const SIGALRM: u8 = 14;
+pub const SIGTERM: u8 = 15;
+pub const SIGCHLD: u8 = 17;
+pub const SIGCONT: u8 = 18;
+pub const SIGSTOP: u8 = 19;
+pub const SIGTSTP: u8 = 20;
+pub const SIGTTIN: u8 = 21;
+pub const SIGTTOU: u8 = 22;
+pub const SIGURG: u8 = 23;
+pub const SIGXCPU: u8 = 24;
+pub const SIGXFSZ: u8 = 25;
+pub const SIGVTALRM: u8 = 26;
+pub const SIGPROF: u8 = 27;
+pub const SIGWINCH: u8 = 28;
+pub const SIGSYS: u8 = 31;
+
+/// POSIX: SIGKILL and SIGSTOP can never be blocked (`sigprocmask`) or have
+/// their disposition changed (`sigaction`) -- true in every real POSIX
+/// implementation, not a GOSKernel-specific choice.
+pub const fn signal_is_unmaskable(number: u8) -> bool {
+    number == SIGKILL || number == SIGSTOP
+}
+
+/// ADR-019 §四 — a node's registered response to a POSIX signal number.
+/// There is no per-signal handler *function pointer* here: every node
+/// already has exactly one dispatch entry point (`on_event`), so `Catch`
+/// means "let it reach that entry point as `Signal::Posix`", and
+/// `Default` is treated the same way -- GOSKernel does not implement
+/// POSIX's per-signal default *actions* (e.g. SIGTERM's real default is
+/// process termination), since there is no general "terminate an
+/// arbitrary graph process node" primitive yet for a `fork`-produced
+/// child to hook into. Only `Ignore` actually changes delivery: the
+/// signal is silently dropped instead of reaching `on_event`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum SigDisposition {
+    Default = 0,
+    Ignore = 1,
+    Catch = 2,
+}
+
+/// ADR-019 §四 — mirrors POSIX `sigprocmask(2)`'s `how` argument.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum SigProcMaskHow {
+    /// Add `set` to the current mask (block more signals).
+    Block = 0,
+    /// Remove `set` from the current mask (unblock).
+    Unblock = 1,
+    /// Replace the current mask with `set` outright.
+    SetMask = 2,
 }
 
 pub const AI_CONTROL_API_BEGIN: u8 = 0xA0;
@@ -1626,6 +1707,7 @@ pub const fn signal_to_packet(signal: Signal) -> KernelSignalPacket {
         Signal::Data { from, byte } => KernelSignalPacket::new(KernelSignalKind::Data, from, byte as u64, 0),
         Signal::Control { cmd, val } => KernelSignalPacket::new(KernelSignalKind::Control, cmd as u64, val as u64, 0),
         Signal::Terminate => KernelSignalPacket::terminate(),
+        Signal::Posix { number } => KernelSignalPacket::new(KernelSignalKind::Posix, number as u64, 0, 0),
     }
 }
 
@@ -1642,6 +1724,7 @@ pub const fn packet_to_signal(packet: KernelSignalPacket) -> Signal {
             cmd: packet.arg0 as u8,
             val: packet.arg1 as u8,
         },
+        x if x == KernelSignalKind::Posix as u8 => Signal::Posix { number: packet.arg0 as u8 },
         _ => Signal::Terminate,
     }
 }
