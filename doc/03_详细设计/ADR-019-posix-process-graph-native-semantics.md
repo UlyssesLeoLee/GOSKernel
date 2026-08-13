@@ -4,7 +4,7 @@
 |---|---|
 | 文档编号 | GOS-DOC-03-05 |
 | 所属阶段 | 03・详细设计（ADR） |
-| 版本 / 状态 | v1.5 / **提案（部分已落地，§二/§三选向已闭环，§五第 4 项核心机制实测通过，第 5 项类型阻塞已解）** |
+| 版本 / 状态 | v1.6 / **提案（部分已落地，§二/§三选向已闭环，§五第 4 项核心机制实测通过，第 5 项类型阻塞已解，第 6 项图层已落地）** |
 | 作成 / 审核 / 批准 | GOS 核心团队 / 待全员评审 / §五-1~4 均已落地，§二/§三均已选向，exec/fork/信号本体待实现 |
 | 基线日期 | 2026-08-05 |
 | 最终更新 | 2026-08-12（记录 §五 第 4 项：loader 复用到隔离域的核心机制落地，QEMU 实测通过） |
@@ -19,8 +19,9 @@
 | v1.3 | 2026-08-11 | 记录 §三 CLOEXEC 选向：新增 `EdgeSpec` 属性字段，不复用现有原语位——重读 ADR-001 §三后确认这不只是"倾向"而是宪法层面的必然（复用现有位会破坏正交性，与 ADR-001 驳回 `Subscribe` 做第 5 原语位同一论证）；故意不在本次铺开全仓库 15 处 `EdgeSpec` 构造点（今天没有消费方，留给 §五 第 5 项 `exec` 落地时一起做）。§二/§三均已闭环，§六门禁从"半开"变为"只待 fork/exec/信号自身实现"，无更多选向阻塞 | GOS 核心团队 |
 | v1.4 | 2026-08-12 | 记录 §五 第 4 项核心机制落地：per-segment 页权限（`LoadSegment::perms()` + `k_vmm::map_module_segments`，commit `032bb94`）+ 真机实测（`loader_probe.rs`，QEMU 实测 `isolated-domain loader probe: PASS`，commit `457ad16`）——第一次证明通过真实 loader 管线加载的模块能在隔离域自己的页表里跑通 ring3。调研过程中发现两个此前未被记录的真实缺口（域镜像窗口整块 `NO_EXECUTE`、三个域窗口都没有 `USER_ACCESSIBLE`），已随本项修复。仍未接入 `gos-supervisor` 真实安装路径，留给第 5 项 | GOS 核心团队 |
 | v1.5 | 2026-08-13 | 记录第 5 项（`exec`）阻塞点 (a) 已解决：`gos_protocol::ModuleEntryPoint`（`Native`/`Loaded { entry_offset }`）取代 `ModuleDescriptor.entry` 原来的 `ModuleEntry` 类型，核对后确认全部 23 个 builtin 从未真正使用过 lifecycle 回调，是零行为差异的纯类型扩展，非破坏性变更（commit `226c883`）。生产级 ring3 派发（挂死 bug 本身）仍未重试，`enter_loaded_module` 是文档化 stub | GOS 核心团队 |
+| v1.6 | 2026-08-13 | 记录第 6 项（`fork`）图层落地：`gos_supervisor::fork_process`——不依赖第 4/5 项（完全在图层，从不触碰 ring3/CR3），只依赖已落地的第 1/2/3.5 项 + §二 fork-a 选向。内存 CoW 那一半（fork-a 明确留在图外）未实现，是这个函数以外的独立 `k_vmm` 工作（commit `bf2c7ea`） | GOS 核心团队 |
 
-> 状态：**§五第 1-4 项均已落地（第 4 项 2026-08-12 实测通过）；§二（fork-a）与§三（CLOEXEC 新增属性字段）均已选向；exec/fork/信号本体待实现——第 4 项证明了核心机制可行，第 5 项的类型阻塞（`ModuleEntryPoint`）已解，但生产级 ring3 派发本身仍卡在一个未定位的启动挂死 bug 上，尚未接入真实安装路径** · 提案日期：2026-08-05 · 配套：[ADR-014](./ADR-014-process-as-subgraph-compat-strategy.md)（§二进程=子图映射已落地；§六记录选向 B，本 ADR 是 B 自己要求的"各自独立 ADR"里第一个动笔的）、[ADR-018](./ADR-018-bootloader-uefi-migration.md)（真实 ELF header 解析证实内核当前加载在低半区 `0x200000`，是本 ADR §一发现的关键阻塞项的直接证据）
+> 状态：**§五第 1-4 项均已落地（第 4 项 2026-08-12 实测通过）；第 6 项（`fork`）图层已落地（2026-08-13，`fork_process`）；§二（fork-a）与§三（CLOEXEC 新增属性字段）均已选向；exec/信号本体待实现——第 4 项证明了核心机制可行，第 5 项的类型阻塞（`ModuleEntryPoint`）已解，但生产级 ring3 派发本身仍卡在一个未定位的启动挂死 bug 上，尚未接入真实安装路径；第 6 项的内存 CoW 半边（fork-a 明确留在图外）未实现** · 提案日期：2026-08-05 · 配套：[ADR-014](./ADR-014-process-as-subgraph-compat-strategy.md)（§二进程=子图映射已落地；§六记录选向 B，本 ADR 是 B 自己要求的"各自独立 ADR"里第一个动笔的）、[ADR-018](./ADR-018-bootloader-uefi-migration.md)（真实 ELF header 解析证实内核当前加载在低半区 `0x200000`，是本 ADR §一发现的关键阻塞项的直接证据）
 >
 > 口径：用户在选定 ADR-014 选项 B 时明确追加约束（原话）："并且要做成适合图论构造的形式"——本 ADR 的方法论因此倒过来：先问"这件事在'一切皆图重写'模型里最自然的图操作是什么"，再检验它是否满足 POSIX 语义期望，不允许"POSIX 语义 + 图数据库外壳"这种退化写法。
 
@@ -119,12 +120,14 @@
    **下次接续的建议**：(a) 先决定 `ModuleDescriptor`/`ModuleEntry` 怎么表示 ELF 入口地址（新增字段？还是 `Privilege::User` 模块走完全独立的安装函数、不复用 `ModuleEntry`？)——这是真正的门槛,不是挂死 bug；(b) 生产级 ring3 入口机制本身要不要在换个思路（比如先在 `gos-kernel` 里做,不急着挪到 `gos-supervisor`,搞清楚"新 crate + 新 domain"组合能不能工作后再决定要不要复制)前先跑通;(c) `ModuleReturn` syscall 号（`0x08`)本身的设计没问题,可以保留复用。
 
    **(a) 已解决（2026-08-13）**——`gos_protocol::ModuleEntryPoint`：`Native(ModuleEntry)` | `Loaded { entry_offset: u64 }`，取代 `ModuleDescriptor.entry` 原来的 `ModuleEntry` 类型。`entry_offset` 相对域的 `image_base`，供未来的 `enter_loaded_module` 在域映射完成后解析成绝对 VA。核对后发现全仓库只有 4 个生产构造点（23 个 builtin 共用同一个 `const fn` 构造器）+ 2 个测试专用描述符，且**全部**已经是 `ModuleEntry::NONE` 或纯 lifecycle-callback 字面量——`call_entry`/`instantiate_module`/`start_module`/`stop_module` 里 `entry.module_init/start/stop` 对所有 23 个真实 builtin 从未被调用过（真正的驱动 bring-up 走另一条独立路径，`main.rs`/`builtin_bundle.rs` 里各有注释印证），所以这不是"影响所有 23 个 builtin"的破坏性变更，是纯类型形状扩展，零行为差异。`start_module` 现有的 `Privilege::User` 门禁原样保留未动，`ModuleEntryPoint::Loaded` 分支新增的 `Supervisor::enter_loaded_module`（当前固定返回 `ModuleRejected`，注释指回本节的挂死记录)因此在门禁打开之前是不可达代码——先把类型形状铺好，真正的 ring3 派发留给挂死 bug 有新线索时再接，不在这次顺带重试。验证：`gos-supervisor-harness` 26/26、`gos-shadow-kernel-harness` 19/19、`cargo check --workspace` 与 `x86_64-gos-kernel.json` 目标均干净。详见 commit `226c883`。(b)(c) 仍未动，留给挂死 bug 本身的下一次尝试。
-6. **`fork`**——依赖第 1、2、3.5 项 + 你在 §二 fork-a/fork-b 之间的选择（已选 fork-a，2026-08-11：内存留在图外，走 x86 硬件 CoW，见 [V3 路线图重定基](../../docs/plans/2026-08-11-v3-posix-process-line-design.md)）。
+6. **`fork`**——依赖第 1、2、3.5 项 + 你在 §二 fork-a/fork-b 之间的选择（已选 fork-a，2026-08-11：内存留在图外，走 x86 硬件 CoW，见 [V3 路线图重定基](../../docs/plans/2026-08-11-v3-posix-process-line-design.md)）。**图这一半已落地（2026-08-13）**——`gos_supervisor::fork_process`：`apply_cypher_create_node` 铸造子节点（沿用父节点的 `node_type`/`entry_policy`/`executor_id`）+ 遍历父节点出边、逐条对 `Use`/`Call` 边执行 `apply_cypher_mutation(AddEdge{from:子, to:同, edge_kind:同})`，走已验证过的门禁，不发明批量克隆原语。这一项之所以能跳过第 4/5 项先落地，是因为它完全在图层，从不触碰 ring3/CR3——与第 4/5 项共用的只是"进程=节点"这个第 1/2 项已经确立的地基，不依赖 loader/ring3 机制本身。**故意不做的一半**：x86 硬件 CoW（`k_vmm` 页表层面的写时复制)——fork-a 选向明确把内存留在图外，这是这个函数以外的独立 `k_vmm` 操作，未实现；调用方想要完整 POSIX `fork()` 语义需要自己把这一半接上。新增 `MUTATION_GATE_FORK_SOURCE_UNKNOWN`（1005）。验证：`gos-supervisor-harness` 27/27（新增 `fork_process_clones_use_and_call_edges_only`）、`gos-shadow-kernel-harness` 19/19、`cargo check --workspace` 与 `x86_64-gos-kernel.json` 目标均干净。详见 commit `bf2c7ea`。
 7. **信号**——依赖第 2 项（进程节点要先能被参数化铸造），§四本身语义已经清楚，实现上相对独立。
 
 ## 六、门禁
 
 **2026-08-11 更新——门禁从"选向未闭环"变为"选向已闭环，只待实现"**：§二（fork-a vs fork-b）与§三（CLOEXEC 位的表示方式）均已选向（fork-a；新增 `EdgeSpec` 属性字段），延续 ADR-014 §六"门禁降低不是解除"的纪律——选向闭环解除的是"没有 ADR 就不准写代码"这层门禁，不代表 `fork`/`exec`/信号/`crates/k-libc` 可以立刻落地：§五第 4 项（`gos-loader` 复用到隔离域）仍是尚未开始的真实前置依赖，第 5-7 项（`exec`/`fork`/信号）依次依赖第 4 项或彼此。§五落地顺序里的第 1-3.5 项（高半区重定位、`CreateNode` 参数化、ring3 trampoline 验证、CreateNode 审计洞 + `ReceptiveEdgeKind::Call`）是选项无关的地基工作，已经先行落地——mirrors ADR-014 §二"进程=子图映射不管 A/B/C 都可以先接线"的同一处理方式。
+
+**2026-08-13 更新——第 6 项依赖关系比原表述更松**：§五落地顺序表把 `fork` 排在 `exec` 之后，暗示串行依赖，但重新核对第 6 项自己的依赖行（"依赖第 1、2、3.5 项 + fork-a/fork-b 选择"）发现它从未真正依赖第 4/5 项——`fork_process` 的能力克隆完全在图层（`CreateNode` + `AddEdge`），不触碰 ring3/CR3，所以第 5 项的挂死 bug 没有挡住它。已落地（`fork_process`，图层那一半）。这不是重新排序落地顺序表本身（`exec` 仍是更早写下的条目），只是记录"排在后面 ≠ 依赖前面"这个当时没写清楚的区别，供下次读顺序表时别误判依赖关系。
 
 ---
 
