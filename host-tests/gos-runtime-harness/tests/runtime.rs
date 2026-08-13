@@ -1475,6 +1475,102 @@ fn gosmod_load_etdyn_pipelines_relocs_and_symbols() {
     }
 }
 
+// ADR-019 §五 item 4 -- a real module has more than one PT_LOAD segment
+// with DIFFERENT permissions (.text: R+X, .data: R+W), unlike the single-
+// segment fixture above. k_vmm::map_module_segments (not host-testable --
+// k-vmm is unconditionally no_std) consumes exactly this per-segment
+// (flags, virt_addr, mem_len, file_len) tuple to decide page permissions
+// and how many bytes of each page are file-backed vs .bss; this test is
+// the host-side proof that load_etdyn preserves that shape correctly
+// through a 2-segment, page-gapped layout before it ever reaches k_vmm.
+#[test]
+fn gosmod_load_etdyn_preserves_per_segment_perms_and_bss_gap() {
+    use gos_loader::elf::{LoadSegment, PF_R, PF_W, PF_X, PT_LOAD};
+    use gos_loader::gosmod::load_etdyn;
+
+    // Layout: ELF header (0x40) + 2 PHDRs (0x70) = 0xB0, then segment 0's
+    // file bytes at 0xB0..0xB8 (8 bytes of "code"), then a page-aligned
+    // gap to segment 1 at 0x1000 (mirrors a real linker's page alignment
+    // between .text and .data), whose 4 file bytes are followed by a
+    // 0x100-byte memsz -- .bss padding within the same segment.
+    const SEG0_FILE_OFF: u64 = 0xB0;
+    const SEG0_FILE_LEN: u64 = 8;
+    const SEG1_VADDR: u64 = 0x1000;
+    const SEG1_FILE_OFF: u64 = 0x1000; // file offset happens to match vaddr here, not required in general
+    const SEG1_FILE_LEN: u64 = 4;
+    const SEG1_MEM_LEN: u64 = 0x100; // extends well past file_len -> .bss
+
+    let file_size = (SEG1_FILE_OFF + SEG1_FILE_LEN) as usize;
+    let mut elf = vec![0u8; file_size];
+    elf[..4].copy_from_slice(&[0x7F, b'E', b'L', b'F']);
+    elf[4] = 2;
+    elf[5] = 1;
+    elf[6] = 1;
+    elf[7] = 0;
+    elf[16..18].copy_from_slice(&3u16.to_le_bytes()); // ET_DYN
+    elf[18..20].copy_from_slice(&62u16.to_le_bytes()); // EM_X86_64
+    elf[24..32].copy_from_slice(&0u64.to_le_bytes()); // e_entry
+    elf[32..40].copy_from_slice(&0x40u64.to_le_bytes()); // e_phoff
+    elf[54..56].copy_from_slice(&56u16.to_le_bytes());
+    elf[56..58].copy_from_slice(&2u16.to_le_bytes()); // e_phnum = 2
+
+    // PHDR 0: .text-like, R+X, no .bss (memsz == filesz).
+    let p0 = 0x40usize;
+    elf[p0..p0 + 4].copy_from_slice(&PT_LOAD.to_le_bytes());
+    elf[p0 + 4..p0 + 8].copy_from_slice(&(PF_R | PF_X).to_le_bytes());
+    elf[p0 + 8..p0 + 16].copy_from_slice(&SEG0_FILE_OFF.to_le_bytes());
+    elf[p0 + 16..p0 + 24].copy_from_slice(&0u64.to_le_bytes()); // vaddr = 0
+    elf[p0 + 24..p0 + 32].copy_from_slice(&0u64.to_le_bytes());
+    elf[p0 + 32..p0 + 40].copy_from_slice(&SEG0_FILE_LEN.to_le_bytes());
+    elf[p0 + 40..p0 + 48].copy_from_slice(&SEG0_FILE_LEN.to_le_bytes());
+
+    // PHDR 1: .data-like, R+W, memsz > filesz (.bss tail).
+    let p1 = p0 + 56;
+    elf[p1..p1 + 4].copy_from_slice(&PT_LOAD.to_le_bytes());
+    elf[p1 + 4..p1 + 8].copy_from_slice(&(PF_R | PF_W).to_le_bytes());
+    elf[p1 + 8..p1 + 16].copy_from_slice(&SEG1_FILE_OFF.to_le_bytes());
+    elf[p1 + 16..p1 + 24].copy_from_slice(&SEG1_VADDR.to_le_bytes());
+    elf[p1 + 24..p1 + 32].copy_from_slice(&0u64.to_le_bytes());
+    elf[p1 + 32..p1 + 40].copy_from_slice(&SEG1_FILE_LEN.to_le_bytes());
+    elf[p1 + 40..p1 + 48].copy_from_slice(&SEG1_MEM_LEN.to_le_bytes());
+
+    // Distinct byte patterns per segment so a copy mix-up (segment 1's
+    // bytes landing at segment 0's offset, or vice versa) would fail the
+    // read-back assertions below instead of silently passing.
+    elf[SEG0_FILE_OFF as usize..(SEG0_FILE_OFF + SEG0_FILE_LEN) as usize]
+        .copy_from_slice(&[0xC3u8; SEG0_FILE_LEN as usize]); // e.g. `ret` filler
+    elf[SEG1_FILE_OFF as usize..(SEG1_FILE_OFF + SEG1_FILE_LEN) as usize]
+        .copy_from_slice(&[0xAAu8; SEG1_FILE_LEN as usize]);
+
+    let mut image = vec![0u8; (SEG1_VADDR + SEG1_MEM_LEN) as usize];
+    let loaded = load_etdyn(&elf, &mut image, 0xFFFF_9000_0000_0000)
+        .expect("2-segment ET_DYN loads");
+
+    assert_eq!(loaded.segment_count, 2, "both PT_LOAD entries surfaced");
+    let segs = loaded.segments();
+
+    let text: &LoadSegment = &segs[0];
+    assert_eq!(text.virt_addr, 0);
+    assert_eq!(text.file_len, SEG0_FILE_LEN);
+    assert_eq!(text.mem_len, SEG0_FILE_LEN, ".text has no .bss tail");
+    assert_eq!(text.perms(), (true, false, true), ".text is R+X, not W");
+
+    let data: &LoadSegment = &segs[1];
+    assert_eq!(data.virt_addr, SEG1_VADDR);
+    assert_eq!(data.file_len, SEG1_FILE_LEN);
+    assert_eq!(data.mem_len, SEG1_MEM_LEN, ".data keeps its .bss tail size");
+    assert_eq!(data.perms(), (true, true, false), ".data is R+W, not X");
+
+    // The loaded image buffer itself: segment 0's bytes landed at offset
+    // 0, segment 1's at SEG1_VADDR, and the .bss gap past segment 1's
+    // file_len within its mem_len is still zero (load_etdyn zeroes the
+    // whole image before copying file bytes in).
+    assert_eq!(&image[0..SEG0_FILE_LEN as usize], &[0xC3u8; SEG0_FILE_LEN as usize][..]);
+    let d0 = SEG1_VADDR as usize;
+    assert_eq!(&image[d0..d0 + SEG1_FILE_LEN as usize], &[0xAAu8; SEG1_FILE_LEN as usize][..]);
+    assert_eq!(image[d0 + SEG1_FILE_LEN as usize], 0, "bss tail stays zeroed");
+}
+
 // Phase B.4.6.2 — dynamic symbol resolution.
 //
 // Hand-craft an ET_DYN with PT_LOAD covering the symtab + strtab and
