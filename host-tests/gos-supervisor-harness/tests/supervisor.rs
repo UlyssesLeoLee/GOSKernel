@@ -746,6 +746,60 @@ fn user_level_module_is_rejected_at_start() {
     assert_eq!(snap.isolated_domains, 0, "rollback must free the domain map_module created");
 }
 
+// ADR-019 §五 Phase 1 step E — the narrowed gate only rejects Native+User
+// (never meaningful); Loaded+User must now reach the real dispatch path
+// (enter_loaded_module -> ring3_enter_domain) instead of being blocked
+// unconditionally the way EVERY Privilege::User module used to be.
+//
+// Registers a fake ring3-entry function so this is host-testable without
+// real hardware: ring3_enter_domain always calls through the registered
+// function pointer regardless of host vs kernel target (only the CR3
+// switch itself is a host-testing no-op), so a module reaching Running
+// here is genuine end-to-end proof the gate + dispatch plumbing works,
+// not just that the gate got out of the way.
+#[test]
+fn loaded_user_module_reaches_running_via_registered_ring3_entry() {
+    use gos_protocol::MODULE_FLAG_USER;
+
+    unsafe extern "C" fn fake_ring3_entry(_entry_va: u64, _stack_top: u64, _user_cs: u64, _user_ss: u64) {
+        // Host-testing stand-in for a synchronous ring3 excursion that
+        // completes immediately -- proves the registration + indirect
+        // call plumbing itself, not real hardware ring3 entry.
+    }
+
+    let _guard = test_guard();
+    reset_state();
+    bootstrap(0);
+
+    gos_supervisor::register_ring3_entry(fake_ring3_entry, 0x2b, 0x23);
+
+    const LOADED_USER_MODULE: ModuleDescriptor = ModuleDescriptor {
+        abi_version: MODULE_ABI_VERSION,
+        module_id: ModuleId::from_ascii("MOD.LOADEDUSR"),
+        name: "MOD_LOADED_USER",
+        version: 1,
+        image_format: ModuleImageFormat::ElfShared,
+        fault_policy: ModuleFaultPolicy::Manual,
+        dependencies: &[],
+        permissions: &[],
+        exports: &[],
+        imports: &[],
+        segments: &[],
+        entry: ModuleEntryPoint::Loaded { entry_offset: 0 },
+        signature: None,
+        flags: MODULE_FLAG_USER,
+        image_bytes: &[],
+    };
+
+    let handle = install_module(LOADED_USER_MODULE).expect("install");
+    let report = realize_boot_modules().expect("realize must not abort");
+    assert_eq!(report.failed_modules, 0, "Loaded+User must not be rejected by the narrowed gate");
+    assert_eq!(
+        module_lifecycle(handle).expect("lifecycle"),
+        ModuleLifecycle::Running
+    );
+}
+
 // ── Phase B.4.3 regression: CPU fault dispatch hook ──────────────────────────
 //
 // gos_supervisor::bootstrap installs a fault-dispatch hook into

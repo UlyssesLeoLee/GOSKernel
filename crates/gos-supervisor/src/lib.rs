@@ -1496,10 +1496,19 @@ impl Supervisor {
         if !matches!(self.modules[slot].state, ModuleLifecycle::Instantiated | ModuleLifecycle::Stopped) {
             return Err(SupervisorError::InvalidState);
         }
-        // Phase E.3: User-level modules require the Ring 3 dispatch
-        // trampoline (B.4.6.x + E.2 sysret path).  Until that lands we
-        // refuse to start them — same shape as a missing dependency.
-        if matches!(self.modules[slot].source.privilege(), gos_protocol::Privilege::User) {
+        // Phase E.3 / ADR-019 §五 Phase 1 step E: the only combination
+        // that's never meaningful is Native + User -- a compiled-in
+        // Ring0 function pointer baked into the kernel binary has no
+        // way to run at CPL3, so that pairing is still refused, same
+        // shape as a missing dependency. A Loaded module (an ELF image
+        // mapped into its own domain) is exactly what Privilege::User
+        // exists for, and now has a real dispatch path
+        // (enter_loaded_module -> ring3_enter_domain, see ADR-019
+        // §五-5) -- it used to be rejected unconditionally only because
+        // that path didn't exist yet.
+        if self.modules[slot].source.privilege() == gos_protocol::Privilege::User
+            && matches!(self.modules[slot].source.entry_point(), ModuleEntryPoint::Native(_))
+        {
             return Err(SupervisorError::ModuleRejected);
         }
         if self.modules[slot].state == ModuleLifecycle::Stopped {
