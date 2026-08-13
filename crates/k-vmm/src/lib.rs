@@ -475,6 +475,217 @@ pub unsafe fn deallocate_frame(frame: PhysFrame<Size4KiB>) {
     k_pmm::allocator().lock().dealloc_frame(frame);
 }
 
+// ── ADR-019 §二 (fork-a) — x86 hardware copy-on-write ───────────────────────
+//
+// fork-a keeps memory outside the graph: capability edges are cloned at the
+// graph layer (gos_supervisor::fork_process), while the actual page content
+// is shared read-only between parent and child until either side writes, at
+// which point exactly one physical frame gets copied.
+//
+// `COW_MARKER` (`PageTableFlags::BIT_9`, one of the three bits the x86-64
+// spec reserves as "available to OS", never interpreted by hardware)
+// distinguishes "this page is read-only forever" from "this page is
+// read-only *because* a CoW share is pending" -- a genuinely read-only
+// page (e.g. .rodata) must never be silently promoted to writable just
+// because it took a write fault.
+//
+// This module is deliberately not wired into `fork_process` yet: that
+// requires bridging gos-supervisor's module/domain system with the
+// graph-only child node `fork_process` mints today, a separate
+// integration decision. What's here is the mechanism itself, proven via
+// an isolated boot-time probe (see gos-kernel/src/cow_probe.rs), mirroring
+// how ADR-019 §五-4 proved the loader-to-ring3 mechanism before §五-5
+// attempted (and got stuck on) wiring it into a real install path.
+
+use x86_64::structures::paging::mapper::{MappedFrame, TranslateResult};
+use x86_64::structures::paging::Translate;
+
+const COW_MARKER: PageTableFlags = PageTableFlags::BIT_9;
+
+/// Real limit, not a placeholder: this tracks only pages actually shared
+/// via `fork_cow_range`, not all of physical memory (unlike k-pmm's own
+/// frame bitmap, which is sized to the whole RAM ceiling) -- 64 concurrent
+/// CoW-shared pages is generous for proving the mechanism and for early
+/// real use; a production-scale wiring would need this sized to actual
+/// process/page-count demand instead of a fixed array.
+const MAX_COW_FRAMES: usize = 64;
+
+#[derive(Clone, Copy)]
+struct CowFrameEntry {
+    frame: u64,
+    /// Number of PTEs across all domains currently pointing at this frame
+    /// with `COW_MARKER` set.
+    refcount: u32,
+}
+
+static COW_FRAMES: spin::Mutex<[Option<CowFrameEntry>; MAX_COW_FRAMES]> =
+    spin::Mutex::new([None; MAX_COW_FRAMES]);
+
+/// Register one more PTE now sharing `frame` via CoW. The first share of a
+/// given frame starts its refcount at 2 (the pre-existing owner whose PTE
+/// is being converted to CoW, plus the new sharer this call represents);
+/// later shares of an already-shared frame (a grandchild fork) just add 1.
+fn cow_frame_share(frame: u64) -> Result<(), &'static str> {
+    let mut table = COW_FRAMES.lock();
+    for slot in table.iter_mut() {
+        if let Some(entry) = slot {
+            if entry.frame == frame {
+                entry.refcount += 1;
+                return Ok(());
+            }
+        }
+    }
+    for slot in table.iter_mut() {
+        if slot.is_none() {
+            *slot = Some(CowFrameEntry { frame, refcount: 2 });
+            return Ok(());
+        }
+    }
+    Err("cow frame table full")
+}
+
+/// One PTE is about to stop sharing `frame` (its own fault is being
+/// resolved, either by in-place promotion or by copying away). Returns
+/// the refcount remaining *after* this release; `0` means this was the
+/// last sharer besides the caller -- the caller should promote in place
+/// rather than copy, and the tracking entry is removed here.
+fn cow_frame_release(frame: u64) -> Result<u32, &'static str> {
+    let mut table = COW_FRAMES.lock();
+    for slot in table.iter_mut() {
+        if let Some(entry) = slot {
+            if entry.frame == frame {
+                entry.refcount -= 1;
+                let remaining = entry.refcount;
+                if remaining == 0 {
+                    *slot = None;
+                }
+                return Ok(remaining);
+            }
+        }
+    }
+    Err("cow frame not tracked")
+}
+
+/// Mirror `[virt_base, virt_base+byte_len)` from `parent_root_phys` into
+/// `child_root_phys`: read-only pages are aliased directly (safe forever,
+/// no tracking needed -- neither side can ever write them); writable
+/// pages become copy-on-write, shared read-only between both domains
+/// until either side actually writes (`resolve_cow_write_fault`).
+///
+/// Only leaf 4 KiB mappings are handled -- unmapped holes in the range
+/// are silently skipped (matches `unmap_window`'s existing "never-mapped
+/// tail" handling), and a 2 MiB/1 GiB mapping in the range is also
+/// skipped rather than mis-handled (not produced by anything in this
+/// codebase today).
+///
+/// # Safety
+/// Both `*_root_phys` must be valid, distinct, frame-aligned page-table
+/// roots. `virt_base`/`byte_len` must be page-aligned, and the range must
+/// already be reserved (but not yet populated) in the child -- this
+/// function only calls `map_to`, never pre-clears a PML4 slot the way
+/// `create_isolated_address_space` does.
+pub unsafe fn fork_cow_range(
+    parent_root_phys: u64,
+    child_root_phys: u64,
+    virt_base: u64,
+    byte_len: u64,
+) -> Result<(), &'static str> {
+    if byte_len == 0 {
+        return Ok(());
+    }
+    let mut parent_mapper = mapper_for_root(parent_root_phys);
+    let mut child_mapper = mapper_for_root(child_root_phys);
+    let mut child_allocator = PmmFrameAllocatorEdge;
+    let page_count = byte_len.div_ceil(Size4KiB::SIZE) as usize;
+
+    for page_idx in 0..page_count {
+        let va = virt_base + (page_idx as u64 * Size4KiB::SIZE);
+        let page = Page::<Size4KiB>::containing_address(VirtAddr::new(va));
+
+        let (frame, mut flags) = match parent_mapper.translate(VirtAddr::new(va)) {
+            TranslateResult::Mapped { frame: MappedFrame::Size4KiB(frame), flags, .. } => (frame, flags),
+            _ => continue,
+        };
+
+        if flags.contains(PageTableFlags::WRITABLE) {
+            flags.remove(PageTableFlags::WRITABLE);
+            flags.insert(COW_MARKER);
+            parent_mapper
+                .update_flags(page, flags)
+                .map_err(|_| "update_flags failed on parent")?
+                .ignore();
+            cow_frame_share(frame.start_address().as_u64())?;
+        } else if flags.contains(COW_MARKER) {
+            cow_frame_share(frame.start_address().as_u64())?;
+        }
+        // else: genuinely read-only and never was CoW -- share as-is.
+
+        child_mapper
+            .map_to(page, frame, flags, &mut child_allocator)
+            .map_err(|_| "map_to failed on child")?
+            .ignore();
+    }
+
+    Ok(())
+}
+
+/// Resolve a write fault that may be against a CoW-shared page.
+///
+/// Returns `Ok(true)` when this *was* a CoW fault and has been fully
+/// resolved -- the caller should resume the faulting instruction (e.g.
+/// via `iretq`) with no further action. Returns `Ok(false)` when the
+/// fault has nothing to do with CoW -- the common case for every real
+/// fault today, since nothing sets `COW_MARKER` until `fork_cow_range`
+/// is used -- and the caller should fall through to normal fault
+/// handling unchanged.
+///
+/// # Safety
+/// `root_phys` must be the page-table root that was actually active
+/// (`CR3`) when the `#PF` fired.
+pub unsafe fn resolve_cow_write_fault(root_phys: u64, fault_va: u64) -> Result<bool, &'static str> {
+    let page = Page::<Size4KiB>::containing_address(VirtAddr::new(fault_va));
+    let mut mapper = mapper_for_root(root_phys);
+
+    let (frame, flags) = match mapper.translate(VirtAddr::new(fault_va)) {
+        TranslateResult::Mapped { frame: MappedFrame::Size4KiB(frame), flags, .. } => (frame, flags),
+        _ => return Ok(false),
+    };
+    if !flags.contains(COW_MARKER) {
+        return Ok(false);
+    }
+
+    let remaining = cow_frame_release(frame.start_address().as_u64())?;
+    let mut new_flags = flags;
+    new_flags.remove(COW_MARKER);
+    new_flags.insert(PageTableFlags::WRITABLE);
+
+    if remaining == 0 {
+        // No other PTE still points at this frame via CoW -- it's ours
+        // alone now, promote in place instead of copying.
+        mapper
+            .update_flags(page, new_flags)
+            .map_err(|_| "update_flags failed resolving cow")?
+            .ignore();
+        return Ok(true);
+    }
+
+    // Still shared elsewhere -- this side gets a private copy.
+    let new_frame = allocate_zeroed_frame()?;
+    ptr::copy_nonoverlapping(
+        frame_to_ptr(frame),
+        frame_to_ptr(new_frame),
+        Size4KiB::SIZE as usize,
+    );
+    let (_old_frame, flush) = mapper.unmap(page).map_err(|_| "unmap failed resolving cow")?;
+    flush.ignore();
+    let mut allocator = PmmFrameAllocatorEdge;
+    mapper
+        .map_to(page, new_frame, new_flags, &mut allocator)
+        .map_err(|_| "map_to failed resolving cow")?
+        .ignore();
+    Ok(true)
+}
+
 // ── Plugin Descriptor ────────────────────────────────────────────────────────
 
 const VMM_PERMS: &[PermissionSpec] = &[

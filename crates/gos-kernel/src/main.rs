@@ -4,6 +4,7 @@
 extern crate alloc;
 
 mod builtin_bundle;
+mod cow_probe;
 mod fbtest;
 mod kfont;
 mod loader_probe;
@@ -192,6 +193,21 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
             "isolated-domain loader probe: {}", if fired { "PASS" } else { "FAIL (no syscall)" }),
         Err(reason) => log!(LogLevel::Info, *b"BOOT\0\0\0\0\0\0\0\0\0\0\0\0",
             "isolated-domain loader probe: FAIL ({})", reason),
+    }
+
+    // Boot-time self-test (ADR-019 §二, fork-a): k_vmm's x86 hardware
+    // copy-on-write mechanism -- two isolated domains sharing one
+    // physical frame read-only, a write from either side resolved into
+    // isolation without corrupting the other's view. Not yet wired into
+    // a real #PF path (see cow_probe's own module doc comment); this
+    // proves the page-table mechanics in isolation first.
+    match unsafe { cow_probe::run() } {
+        Ok(true) => log!(LogLevel::Info, *b"BOOT\0\0\0\0\0\0\0\0\0\0\0\0",
+            "fork-a copy-on-write probe: PASS"),
+        Ok(false) => log!(LogLevel::Info, *b"BOOT\0\0\0\0\0\0\0\0\0\0\0\0",
+            "fork-a copy-on-write probe: FAIL (wrong content)"),
+        Err(reason) => log!(LogLevel::Info, *b"BOOT\0\0\0\0\0\0\0\0\0\0\0\0",
+            "fork-a copy-on-write probe: FAIL ({})", reason),
     }
 
     // Boot-time sanity check (ADR-019 §五-1): every bracketed native
