@@ -189,23 +189,49 @@ pub unsafe fn create_isolated_address_space(
         new_root[idx] = PageTableEntry::new();
     }
 
+    // USER_ACCESSIBLE on all three windows -- ADR-019 §五-4 found none of
+    // them had it, meaning ring3 code could never touch a domain's own
+    // reserved windows regardless of any other permission bit (the ring3
+    // syscall trampoline probe, §五-3, only worked because it mapped its
+    // own separate USER_ACCESSIBLE page; the §五-4 loader-in-domain probe
+    // did the same rather than fight this). Purely additive for every
+    // existing caller: today's 23 boot-time builtin modules run at CPL0
+    // and share the kernel's own CR3 (the CR3 switch is a documented
+    // no-op for them, see trampoline_enter's own comment) -- USER_ACCESSIBLE
+    // only ever *expands* which privilege levels may touch a page, it
+    // never restricts CPL0's existing access, so this changes nothing
+    // observable for any caller that never runs ring3 code against these
+    // pages. The image window's blanket-NO_EXECUTE-regardless-of-segment
+    // shape is a separate, still-open question (ADR-019 §五 item 5) --
+    // real module installs will need per-segment permissions here the
+    // way `map_module_segments` already provides, not this blanket flag
+    // set; this fix only closes the "unreachable from ring3 at all" gap.
     map_anonymous_window(
         frame.start_address().as_u64(),
         image_base,
         image_len,
-        PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::NO_EXECUTE,
+        PageTableFlags::PRESENT
+            | PageTableFlags::WRITABLE
+            | PageTableFlags::USER_ACCESSIBLE
+            | PageTableFlags::NO_EXECUTE,
     )?;
     map_anonymous_window(
         frame.start_address().as_u64(),
         stack_base,
         stack_len,
-        PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::NO_EXECUTE,
+        PageTableFlags::PRESENT
+            | PageTableFlags::WRITABLE
+            | PageTableFlags::USER_ACCESSIBLE
+            | PageTableFlags::NO_EXECUTE,
     )?;
     map_anonymous_window(
         frame.start_address().as_u64(),
         ipc_base,
         ipc_len,
-        PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::NO_EXECUTE,
+        PageTableFlags::PRESENT
+            | PageTableFlags::WRITABLE
+            | PageTableFlags::USER_ACCESSIBLE
+            | PageTableFlags::NO_EXECUTE,
     )?;
 
     Ok(frame.start_address().as_u64())
