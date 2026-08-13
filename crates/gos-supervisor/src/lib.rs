@@ -8,11 +8,12 @@ use gos_protocol::ModuleEntry;
 
 use gos_protocol::{
     abi_compatible, fixed_bytes_16, CapabilitySpec, CapabilityToken, ClaimId, ClaimPolicy,
-    ControlPlaneMessageKind, DomainId, EndpointId, ExecutionLaneClass, GraphSnapshot,
+    ControlPlaneMessageKind, DomainId, EndpointId, ExecutionLaneClass, GraphEdgeDirection,
+    GraphEdgeSummary, GraphSnapshot,
     HeapQuota, ImportSpec, LeaseEpoch, ModuleAbiV1, ModuleCallStatus, ModuleDescriptor,
     ModuleEntryPoint, ModuleFaultPolicy, ModuleHandle, ModuleId, ModuleLifecycle,
     ModuleMessage, NodeId, NodeInstanceId, NodeInstanceLifecycle, NodeTemplateId,
-    PermissionSpec, PluginId, PreemptPolicy, ResourceId, ResourceLease, SpawnPolicy,
+    PermissionSpec, PluginId, PreemptPolicy, ResourceId, ResourceLease, RuntimeEdgeType, SpawnPolicy,
     RESOURCE_BLOCK_DEVICE, RESOURCE_DISPLAY_CONSOLE, RESOURCE_FILE_HANDLE,
     RESOURCE_FRAME_ALLOC, RESOURCE_GPU_ACCEL, RESOURCE_GPU_MEMORY,
     RESOURCE_HEAP_SOURCE, RESOURCE_PAGE_MAPPER, RESOURCE_SOCKET, MODULE_ABI_VERSION,
@@ -3432,6 +3433,10 @@ pub const MUTATION_GATE_EDGE_NOT_FOUND: u32 = 1003;
 /// J.6 — sub-domain ACL rejected the mutation (e.g., user-class
 /// node tried to Mount a Hardware node).
 pub const MUTATION_GATE_ACL_VIOLATION: u32 = 1004;
+/// ADR-019 §五-6 (`fork`) — the node named as `parent` doesn't exist
+/// (unknown `NodeId`, or one of its cloned edges' targets vanished
+/// between the edge summary read and the clone `AddEdge`).
+pub const MUTATION_GATE_FORK_SOURCE_UNKNOWN: u32 = 1005;
 
 /// Apply a Cypher mutation under the supervisor gate.
 ///
@@ -3571,6 +3576,76 @@ pub fn apply_cypher_create_node(
     gos_runtime::push_audit_envelope(envelope);
 
     Ok(node_id)
+}
+
+/// ADR-019 §五-6 (`fork`) — clone a process node's capability edges onto
+/// a freshly minted child node.
+///
+/// §二's fork-a selection (2026-08-11) keeps memory outside the graph:
+/// this is the graph half only ("`fork()` = 新 `CreateNode` 铸造子节点 +
+/// 遍历父节点每条 `Use`/`Call` 出边, 对每条边执行... 的 `AddEdge`" --
+/// see the ADR §二). The other half (x86 hardware CoW over the parent's
+/// page tables) is a `k_vmm`-level operation this function doesn't
+/// reach into and does not perform -- a caller wanting full POSIX
+/// `fork()` semantics must pair this with that CoW step itself. What
+/// this alone gives is a new node sharing the parent's capability
+/// edges, with no address space relationship to it.
+///
+/// Every cloned edge goes through the same gate as any other `AddEdge`
+/// (`apply_cypher_mutation`) -- no bulk-clone primitive is invented,
+/// per the ADR's own reasoning ("批量操作在这个门禁模型里没有先例;
+/// 逐条复制的每一步都是已经证明过安全的动作"). A partial clone (some
+/// edges copied, then a later one rejected) is left as-is rather than
+/// rolled back -- the same non-transactional shape every other
+/// multi-step supervisor operation in this file already has (e.g.
+/// `validate_module`/`map_module`/`instantiate_module` are three
+/// separate fallible steps, not one atomic transaction).
+///
+/// `source` is the same 16-byte attribution as `apply_cypher_mutation`/
+/// `apply_cypher_create_node`. Returns the child `NodeId` on success.
+pub fn fork_process(
+    parent: NodeId,
+    source: [u8; 16],
+) -> Result<NodeId, gos_cypher_mut::MutationError> {
+    use gos_cypher_mut::{CypherMutation, MutationError};
+
+    let parent_summary = gos_runtime::node_summary_by_id(parent).ok_or(
+        MutationError::DispatcherRejected(MUTATION_GATE_FORK_SOURCE_UNKNOWN),
+    )?;
+
+    let child = apply_cypher_create_node(
+        parent_summary.node_type,
+        parent_summary.entry_policy,
+        parent_summary.executor_id,
+        source,
+    )?;
+
+    // 64 outbound Use/Call edges is generous headroom for a process fd
+    // table today (23 builtins total, none anywhere near this count) --
+    // matches the buffer size convention every other edge_page_for_node
+    // caller in the tree already uses (k-shell/proc.rs, k-cypher).
+    let mut edges = [GraphEdgeSummary::EMPTY; 64];
+    let (_total, returned) = gos_runtime::edge_page_for_node(parent_summary.vector, 0, &mut edges)
+        .map_err(|_| MutationError::DispatcherRejected(MUTATION_GATE_FORK_SOURCE_UNKNOWN))?;
+
+    for edge in &edges[..returned] {
+        if edge.direction != GraphEdgeDirection::Outbound {
+            continue;
+        }
+        let edge_kind = match edge.edge_type {
+            RuntimeEdgeType::Use => ReceptiveEdgeKind::Use,
+            RuntimeEdgeType::Call => ReceptiveEdgeKind::Call,
+            // Not a capability edge fork() clones (Mount/Depend/Link/
+            // Spawn/Signal/Return/Sync/Stream) -- untouched.
+            _ => continue,
+        };
+        let to = gos_runtime::node_id_for_vec(edge.to_vector).ok_or(
+            MutationError::DispatcherRejected(MUTATION_GATE_FORK_SOURCE_UNKNOWN),
+        )?;
+        apply_cypher_mutation(CypherMutation::AddEdge { from: child, to, edge_kind }, source)?;
+    }
+
+    Ok(child)
 }
 
 /// J.6 helper — extract (source sub_domain, target sub_domain,

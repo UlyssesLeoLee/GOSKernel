@@ -1291,6 +1291,87 @@ fn apply_cypher_create_node_emits_audited_envelope() {
     assert_eq!(head.subject, source);
 }
 
+// ADR-019 §五-6 (`fork`) — fork_process clones a parent node's Use/Call
+// out-edges onto a freshly minted child, per the ADR §二 fork-a graph
+// half ("capability edges", not memory -- see fork_process's own doc
+// comment). Verifies: child gets the same node_type/entry_policy/
+// executor_id as parent; Use/Call edges are cloned 1:1 to the same
+// targets; a Mount edge (not a capability edge) is NOT cloned; an
+// unknown parent is rejected cleanly.
+#[test]
+fn fork_process_clones_use_and_call_edges_only() {
+    use gos_cypher_mut::{CypherMutation, MutationError, ReceptiveEdgeKind};
+    use gos_protocol::{
+        EntryPolicy, ExecutorId, GraphEdgeDirection, GraphEdgeSummary, NodeId, RuntimeEdgeType,
+        RuntimeNodeType,
+    };
+    use gos_supervisor::{
+        apply_cypher_create_node, apply_cypher_mutation, fork_process, MUTATION_GATE_FORK_SOURCE_UNKNOWN,
+    };
+
+    let _guard = test_guard();
+    reset_state();
+    gos_supervisor::bootstrap(0);
+    gos_runtime::reset();
+
+    let source = *b"K_HARNESS\0\0\0\0\0\0\0";
+    let mint = || {
+        apply_cypher_create_node(RuntimeNodeType::Vector, EntryPolicy::Manual, ExecutorId::ZERO, source)
+            .expect("CreateNode")
+    };
+    let parent = mint();
+    let target_use = mint();
+    let target_call = mint();
+    let target_mount = mint();
+
+    apply_cypher_mutation(
+        CypherMutation::AddEdge { from: parent, to: target_use, edge_kind: ReceptiveEdgeKind::Use },
+        source,
+    )
+    .expect("parent Use edge");
+    apply_cypher_mutation(
+        CypherMutation::AddEdge { from: parent, to: target_call, edge_kind: ReceptiveEdgeKind::Call },
+        source,
+    )
+    .expect("parent Call edge");
+    apply_cypher_mutation(
+        CypherMutation::AddEdge { from: parent, to: target_mount, edge_kind: ReceptiveEdgeKind::Mount },
+        source,
+    )
+    .expect("parent Mount edge (not cloned by fork)");
+
+    let child = fork_process(parent, source).expect("fork_process");
+    assert_ne!(child, parent, "fork must mint a fresh node");
+
+    let parent_summary = gos_runtime::node_summary_by_id(parent).expect("parent summary");
+    let child_summary = gos_runtime::node_summary_by_id(child).expect("child summary");
+    assert_eq!(child_summary.node_type, parent_summary.node_type);
+    assert_eq!(child_summary.entry_policy, parent_summary.entry_policy);
+    assert_eq!(child_summary.executor_id, parent_summary.executor_id);
+
+    let mut child_edges = [GraphEdgeSummary::EMPTY; 16];
+    let (_total, returned) =
+        gos_runtime::edge_page_for_node(child_summary.vector, 0, &mut child_edges).expect("child edge page");
+    let outbound: std::vec::Vec<_> = child_edges[..returned]
+        .iter()
+        .filter(|e| e.direction == GraphEdgeDirection::Outbound)
+        .collect();
+    assert_eq!(outbound.len(), 2, "only Use+Call cloned, Mount excluded");
+    assert!(outbound.iter().any(|e| e.edge_type == RuntimeEdgeType::Use
+        && gos_runtime::node_id_for_vec(e.to_vector) == Some(target_use)));
+    assert!(outbound.iter().any(|e| e.edge_type == RuntimeEdgeType::Call
+        && gos_runtime::node_id_for_vec(e.to_vector) == Some(target_call)));
+
+    // --- Unknown parent: gate short-circuits, no child minted ---
+    let ghost = NodeId([0xEE; 16]);
+    match fork_process(ghost, source) {
+        Err(MutationError::DispatcherRejected(tag)) => {
+            assert_eq!(tag, MUTATION_GATE_FORK_SOURCE_UNKNOWN, "fork source unknown tag")
+        }
+        other => panic!("expected DispatcherRejected(FORK_SOURCE_UNKNOWN), got {:?}", other),
+    }
+}
+
 // Phase H.1.x.5 — degraded-module gate rejection.
 //
 // Install PROVIDER under the supervisor, register a matching runtime
