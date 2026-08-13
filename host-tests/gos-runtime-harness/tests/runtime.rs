@@ -1379,7 +1379,10 @@ fn gosmod_load_etdyn_pipelines_relocs_and_symbols() {
     elf[7] = 0;
     elf[16..18].copy_from_slice(&3u16.to_le_bytes());
     elf[18..20].copy_from_slice(&62u16.to_le_bytes());
-    elf[24..32].copy_from_slice(&0u64.to_le_bytes());
+    // e_entry: nonzero and distinct from every other offset in this
+    // fixture, so a round-trip assertion below can't pass by accident
+    // (e.g. by entry_offset silently reading some other field).
+    elf[24..32].copy_from_slice(&0x50u64.to_le_bytes());
     elf[32..40].copy_from_slice(&phoff.to_le_bytes());
     elf[54..56].copy_from_slice(&56u16.to_le_bytes());
     elf[56..58].copy_from_slice(&2u16.to_le_bytes());
@@ -1453,6 +1456,7 @@ fn gosmod_load_etdyn_pipelines_relocs_and_symbols() {
     let image_base: u64 = 0xFFFF_8000_FACE_0000;
     let loaded = load_etdyn(&elf, &mut image, image_base).expect("load OK");
 
+    assert_eq!(loaded.entry_offset, 0x50, "e_entry must round-trip independent of .dynsym");
     assert_eq!(loaded.relocations_applied, 1);
     assert_eq!(loaded.module_init_offset, Some(0x100));
     assert_eq!(loaded.module_event_offset, Some(0x200));
