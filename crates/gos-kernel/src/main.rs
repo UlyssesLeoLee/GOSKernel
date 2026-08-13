@@ -6,6 +6,7 @@ extern crate alloc;
 mod builtin_bundle;
 mod fbtest;
 mod kfont;
+mod loader_probe;
 mod mtrr;
 mod ring3;
 mod ring3_probe;
@@ -181,6 +182,17 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     let ring3_ok = unsafe { ring3_probe::run() };
     log!(LogLevel::Info, *b"BOOT\0\0\0\0\0\0\0\0\0\0\0\0",
         "ring3 syscall trampoline probe: {}", if ring3_ok { "PASS" } else { "FAIL" });
+
+    // Boot-time self-test (ADR-019 §五-4): a module loaded through the
+    // real gos_loader pipeline + k_vmm::map_module_segments -- not
+    // hand-poked shellcode -- actually executes in ring3 inside a fresh
+    // isolated domain's own page table, not the kernel's.
+    match unsafe { loader_probe::run() } {
+        Ok(fired) => log!(LogLevel::Info, *b"BOOT\0\0\0\0\0\0\0\0\0\0\0\0",
+            "isolated-domain loader probe: {}", if fired { "PASS" } else { "FAIL (no syscall)" }),
+        Err(reason) => log!(LogLevel::Info, *b"BOOT\0\0\0\0\0\0\0\0\0\0\0\0",
+            "isolated-domain loader probe: FAIL ({})", reason),
+    }
 
     // Boot-time sanity check (ADR-019 §五-1): every bracketed native
     // dispatch should have produced a real Cr3::write_raw -- if these two

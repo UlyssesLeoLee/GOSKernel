@@ -48,7 +48,14 @@ const PROBE_STACK_TOP: u64 = PROBE_STACK_VADDR + 0x1000;
 /// with a real syscall a future plugin might issue.
 pub const SENTINEL_SYSCALL: u64 = 0xFACE;
 
-static FIRED: AtomicBool = AtomicBool::new(false);
+/// `pub(crate)` (not just `static FIRED` private) so a second, later
+/// boot-time probe reusing [`enter_ring3`] for a different CR3 (ADR-019
+/// §五 item 4's isolated-domain loader proof, `crate::loader_probe`) can
+/// read whether ITS excursion caught the sentinel syscall too -- the
+/// mechanism is inherently single-shot/sequential already (see
+/// `KERNEL_RESUME_RSP`'s own doc comment), so a second caller reusing the
+/// same static after the first has already returned is safe, not a race.
+pub(crate) static FIRED: AtomicBool = AtomicBool::new(false);
 
 /// One-shot save slot for the kernel-side register/stack state
 /// `enter_ring3` is resumed into by `return_to_kernel`. Not reentrant —
@@ -137,13 +144,28 @@ pub unsafe fn run() -> bool {
 /// Returns (via `return_to_kernel`'s `ret`, not by falling off the end)
 /// once the sentinel syscall has been observed.
 ///
+/// This function does NOT switch CR3 -- it drops to CPL3 in whatever
+/// address space is already active when called. A caller that wants the
+/// ring3 excursion to run inside a different (e.g. isolated-domain) page
+/// table must `Cr3::write_raw` into that root *before* calling this, and
+/// switch back *after* it returns (`crate::loader_probe` does exactly
+/// this) -- safe only because `k_vmm::create_isolated_address_space`
+/// clones the entire active PML4 into every domain root (ADR-019 §五-1),
+/// so the kernel's own code/stack this function's asm runs on stays
+/// correctly mapped across the switch.
+///
 /// # Safety
 /// `user_rip`/`user_rsp` must point into pages mapped
 /// `PRESENT | USER_ACCESSIBLE` (executable / writable respectively) in
 /// the currently active address space. `user_cs`/`user_ss` must be
-/// valid ring-3 GDT selectors.
+/// valid ring-3 GDT selectors. If reusing this for a second excursion
+/// after an earlier one already ran this boot (the mechanism is
+/// single-shot-per-call, not single-shot-per-boot -- see
+/// `KERNEL_RESUME_RSP`'s doc comment), the caller must reset
+/// [`FIRED`] to `false` first, or a stale `true` from the earlier
+/// excursion will be misread as this one having succeeded.
 #[unsafe(naked)]
-unsafe extern "C" fn enter_ring3(user_rip: u64, user_rsp: u64, user_cs: u64, user_ss: u64) {
+pub(crate) unsafe extern "C" fn enter_ring3(user_rip: u64, user_rsp: u64, user_cs: u64, user_ss: u64) {
     naked_asm!(
         // Save the callee-saved registers the C ABI requires us to
         // preserve, then remember RSP -- this is the "setjmp" half of

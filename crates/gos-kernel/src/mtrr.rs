@@ -137,7 +137,7 @@ pub unsafe fn mark_write_combining(phys_base: u64, len: u64) -> bool {
 /// registers reserve any bit above this width, so leaving them set would
 /// produce a #GP on `wrmsr`.
 fn physical_address_mask() -> u64 {
-    let eax = unsafe { core::arch::x86_64::__cpuid(0x8000_0008) }.eax;
+    let eax = core::arch::x86_64::__cpuid(0x8000_0008).eax;
     let width = (eax & 0xFF).clamp(32, 52);
     ((1u64 << width) - 1) & !0xFFFu64
 }
