@@ -63,6 +63,25 @@ pub struct LoadSegment {
     pub flags: u32,
 }
 
+impl LoadSegment {
+    /// Decode this segment's `p_flags` into (readable, writable,
+    /// executable). ELF's PF_R/PF_W/PF_X bits map directly to page
+    /// protection -- ADR-019 §五 item 4 (loader reuse for the isolated
+    /// domain) needs this to stop mapping a whole module's image window
+    /// as one blanket NO_EXECUTE region regardless of which segment is
+    /// code vs data. Deliberately returns plain bools, not an
+    /// `x86_64::PageTableFlags` value -- this crate stays hardware-
+    /// agnostic (host-testable, no x86_64 dependency); the caller (k-vmm)
+    /// does the trivial bool-to-page-table-bit conversion itself.
+    pub fn perms(&self) -> (bool, bool, bool) {
+        (
+            self.flags & PF_R != 0,
+            self.flags & PF_W != 0,
+            self.flags & PF_X != 0,
+        )
+    }
+}
+
 /// Result of a successful parse.  `entry_offset` is the file-relative
 /// offset of the module's entry point — the loader adds `image_base`
 /// after relocation to derive the runtime VA.

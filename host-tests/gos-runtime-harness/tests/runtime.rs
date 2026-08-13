@@ -1757,6 +1757,37 @@ fn elf_parser_rejects_bad_inputs_and_walks_synthetic_etdyn() {
     assert_eq!(parse(&elf_arm).unwrap_err(), ElfError::NotX86_64);
 }
 
+// ADR-019 §五 item 4 -- LoadSegment::perms() decodes PF_R/PF_W/PF_X into
+// (readable, writable, executable) so the isolated-domain loading path can
+// map each PT_LOAD segment with its own page protection instead of one
+// blanket NO_EXECUTE window for the whole module image (the gap this test
+// exists to close -- k-vmm's create_isolated_address_space mapped image/
+// stack/ipc windows with a single flags value before this).
+#[test]
+fn load_segment_perms_decodes_all_flag_combinations() {
+    use gos_loader::elf::{LoadSegment, PF_R, PF_W, PF_X};
+
+    let seg = |flags: u32| LoadSegment {
+        virt_addr: 0,
+        mem_len: 0,
+        file_offset: 0,
+        file_len: 0,
+        flags,
+    };
+
+    // Typical .text: R+X, not W.
+    assert_eq!(seg(PF_R | PF_X).perms(), (true, false, true));
+    // Typical .rodata: R only.
+    assert_eq!(seg(PF_R).perms(), (true, false, false));
+    // Typical .data/.bss: R+W, not X.
+    assert_eq!(seg(PF_R | PF_W).perms(), (true, true, false));
+    // Degenerate: no bits set at all.
+    assert_eq!(seg(0).perms(), (false, false, false));
+    // All three set (unusual but not invalid ELF -- W^X is a mapping
+    // policy choice, not something the parser itself should enforce).
+    assert_eq!(seg(PF_R | PF_W | PF_X).perms(), (true, true, true));
+}
+
 // Phase D.5: ABI semver compatibility rules.  Major must match exactly;
 // the host's minor must be >= the plugin's minor; patch is observational.
 #[test]
