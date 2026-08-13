@@ -76,6 +76,23 @@ pub fn on_sentinel_syscall() -> ! {
     unsafe { return_to_kernel() }
 }
 
+/// ADR-019 §五-5 — set when a real `SyscallNo::ModuleReturn` fires,
+/// distinct from [`FIRED`] (this probe's own sentinel flag) so a
+/// production module returning doesn't get conflated with this file's
+/// own self-test passing or failing.
+pub(crate) static MODULE_RETURN_FIRED: AtomicBool = AtomicBool::new(false);
+
+/// Called from `ring3::rust_syscall_handler` when it sees
+/// `SyscallNo::ModuleReturn` -- the production counterpart to
+/// [`on_sentinel_syscall`], reusing the exact same [`return_to_kernel`]
+/// longjmp (no second copy of that asm anywhere). A loaded module issues
+/// this syscall instead of the probe's own sentinel number to signal
+/// "I'm done" back to `gos_supervisor::ring3_enter_domain`.
+pub(crate) fn on_module_return() -> ! {
+    MODULE_RETURN_FIRED.store(true, Ordering::SeqCst);
+    unsafe { return_to_kernel() }
+}
+
 /// Map the probe's code/stack pages into the *current* (kernel's own)
 /// address space, drop to CPL3, execute `syscall`, and confirm the
 /// trampoline observed it. Returns `true` iff the sentinel syscall

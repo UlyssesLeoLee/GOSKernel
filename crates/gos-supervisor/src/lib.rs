@@ -1359,21 +1359,29 @@ impl Supervisor {
     }
 
     /// ADR-019 §五 item 5 — ring3 entry into a loaded ELF module's image.
-    /// Deliberately unimplemented: a standalone attempt at this exact
-    /// transition (a second `enter_ring3`-shaped naked-asm trampoline
-    /// living in this crate, since it cannot depend on `gos-kernel`)
-    /// hung on real QEMU boot before `iretq`, root cause not found after
-    /// multiple serial-diagnostic rounds -- see the ADR's own §五 item 5
-    /// text for the full trail. Read that before wiring this; don't
-    /// re-derive the diagnosis from scratch. `entry_offset` is relative
-    /// to the module's domain `image_base` (see `ModuleEntryPoint::Loaded`).
+    ///
+    /// A first attempt at this duplicated `enter_ring3`'s naked-asm shape
+    /// into this crate and hung on real QEMU boot before `iretq`, root
+    /// cause never pinned down -- see the ADR's own §五 item 5 text for
+    /// that full diagnostic trail before assuming this implementation is
+    /// equivalent to it. This version does not duplicate any asm: it
+    /// calls through `ring3_enter_domain`, which calls the kernel's
+    /// unmodified, already-proven `enter_ring3` via a registered function
+    /// pointer (`register_ring3_entry`, set once at boot by gos-kernel).
+    /// `entry_offset` is relative to the module's domain `image_base`
+    /// (see `ModuleEntryPoint::Loaded`'s own doc comment).
     fn enter_loaded_module(
         &mut self,
-        _handle: ModuleHandle,
+        handle: ModuleHandle,
         _instance_id: NodeInstanceId,
-        _entry_offset: u64,
+        entry_offset: u64,
     ) -> Result<(), SupervisorError> {
-        Err(SupervisorError::ModuleRejected)
+        let slot = self.find_module_slot(handle)?;
+        let domain = self.modules[slot].domain;
+        let entry_va = domain.image_base + entry_offset;
+        let stack_top = domain.stack_base + domain.stack_len;
+        unsafe { ring3_enter_domain(domain.root_table_phys, entry_va, stack_top) }
+            .map_err(|_| SupervisorError::ModuleRejected)
     }
 
     fn instantiate_module(&mut self, handle: ModuleHandle) -> Result<(), SupervisorError> {
@@ -2970,6 +2978,74 @@ unsafe fn cr3_switch_into(_target_root: u64) -> u64 {
 
 #[cfg(not(any(feature = "kernel-vmm", test, feature = "host-testing")))]
 unsafe fn cr3_restore(_token: u64) {}
+
+// ── ADR-019 §五-5 — ring3 entry via registered function pointer ────────────
+//
+// The reverted attempt at this (see the ADR's own §五 item 5 diagnostic
+// trail) duplicated `ring3_probe::enter_ring3`'s naked-asm shape into this
+// crate, since gos-supervisor cannot depend on gos-kernel. It hung before
+// `iretq` for a reason never pinned down. A follow-up probe
+// (`gos-kernel/src/ring3_multidomain_probe.rs`) isolated one candidate
+// variable -- "not the first isolated domain created this boot" -- and
+// ruled it out (PASS), narrowing suspicion specifically to the
+// duplication itself.
+//
+// Rather than keep hunting for why the duplicate hung, this sidesteps
+// duplication entirely: gos-kernel registers a pointer to its own
+// unmodified, already-proven `enter_ring3` once at boot
+// (`register_ring3_entry`), and this crate calls *through* that pointer
+// (`ring3_enter_domain`) instead of ever owning a second copy of the asm.
+// Dependency inversion via a stored function pointer, not a new pattern
+// in this codebase -- `ModuleAbiV1`/`KernelAbi` already register kernel
+// capabilities into modules the same way.
+
+type Ring3EntryFn = unsafe extern "C" fn(u64, u64, u64, u64);
+
+#[derive(Clone, Copy)]
+struct Ring3EntryConfig {
+    entry_fn: Ring3EntryFn,
+    user_cs: u64,
+    user_ss: u64,
+}
+
+static RING3_ENTRY: Mutex<Option<Ring3EntryConfig>> = Mutex::new(None);
+
+/// Register the kernel's proven ring3-entry mechanism. Called once from
+/// `gos-kernel`'s boot sequence after `ring3::init()` arms the syscall
+/// MSRs and `k_gdt::boot_init_gdt()` has populated the user selectors --
+/// `entry_fn` must be `ring3_probe::enter_ring3` (or another function
+/// with the exact same calling convention: save callee-saved regs, drop
+/// to CPL3 at `(rdi=user_rip, rsi=user_rsp)` using `(rdx=user_cs,
+/// rcx=user_ss)`, return only once a syscall handler longjmps back).
+/// Idempotent -- a second call simply overwrites the previous registration.
+pub fn register_ring3_entry(entry_fn: unsafe extern "C" fn(u64, u64, u64, u64), user_cs: u64, user_ss: u64) {
+    *RING3_ENTRY.lock() = Some(Ring3EntryConfig { entry_fn, user_cs, user_ss });
+}
+
+/// Switch into `domain_root`'s address space, drop to ring3 at
+/// `entry_va` with a stack at `stack_top` via the registered entry
+/// mechanism, and switch back once the excursion completes.
+///
+/// The registered function is synchronous -- it does not return to its
+/// caller until a syscall handler back in the kernel explicitly resumes
+/// it (see `ring3_probe::enter_ring3`'s own doc comment on how). So this
+/// function returning at all, rather than hanging, *is* the proof the
+/// excursion completed; there is no separate flag to check.
+///
+/// # Safety
+/// `domain_root` must be a valid page-table root (typically a
+/// `ModuleDomain::root_table_phys` from `create_domain_root`).
+/// `entry_va` must point to `PRESENT | USER_ACCESSIBLE` executable bytes
+/// and `stack_top` to a `PRESENT | USER_ACCESSIBLE | WRITABLE` stack,
+/// both already mapped in that domain's own page table.
+pub unsafe fn ring3_enter_domain(domain_root: u64, entry_va: u64, stack_top: u64) -> Result<(), &'static str> {
+    let config: Option<Ring3EntryConfig> = *RING3_ENTRY.lock();
+    let config = config.ok_or("ring3 entry mechanism not registered")?;
+    let token = cr3_switch_into(domain_root);
+    (config.entry_fn)(entry_va, stack_top, config.user_cs, config.user_ss);
+    cr3_restore(token);
+    Ok(())
+}
 
 pub fn install_module(descriptor: ModuleDescriptor) -> Result<ModuleHandle, SupervisorError> {
     SUPERVISOR.lock().install_descriptor(descriptor)
