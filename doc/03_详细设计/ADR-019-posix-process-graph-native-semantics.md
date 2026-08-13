@@ -4,7 +4,7 @@
 |---|---|
 | 文档编号 | GOS-DOC-03-05 |
 | 所属阶段 | 03・详细设计（ADR） |
-| 版本 / 状态 | v1.6 / **提案（部分已落地，§二/§三选向已闭环，§五第 4 项核心机制实测通过，第 5 项类型阻塞已解，第 6 项图层已落地）** |
+| 版本 / 状态 | v1.7 / **提案（部分已落地，§二/§三选向已闭环，§五第 4 项核心机制实测通过，第 5 项类型阻塞已解，第 6 项图层已落地，§四信号已落地）** |
 | 作成 / 审核 / 批准 | GOS 核心团队 / 待全员评审 / §五-1~4 均已落地，§二/§三均已选向，exec/fork/信号本体待实现 |
 | 基线日期 | 2026-08-05 |
 | 最终更新 | 2026-08-12（记录 §五 第 4 项：loader 复用到隔离域的核心机制落地，QEMU 实测通过） |
@@ -20,8 +20,9 @@
 | v1.4 | 2026-08-12 | 记录 §五 第 4 项核心机制落地：per-segment 页权限（`LoadSegment::perms()` + `k_vmm::map_module_segments`，commit `032bb94`）+ 真机实测（`loader_probe.rs`，QEMU 实测 `isolated-domain loader probe: PASS`，commit `457ad16`）——第一次证明通过真实 loader 管线加载的模块能在隔离域自己的页表里跑通 ring3。调研过程中发现两个此前未被记录的真实缺口（域镜像窗口整块 `NO_EXECUTE`、三个域窗口都没有 `USER_ACCESSIBLE`），已随本项修复。仍未接入 `gos-supervisor` 真实安装路径，留给第 5 项 | GOS 核心团队 |
 | v1.5 | 2026-08-13 | 记录第 5 项（`exec`）阻塞点 (a) 已解决：`gos_protocol::ModuleEntryPoint`（`Native`/`Loaded { entry_offset }`）取代 `ModuleDescriptor.entry` 原来的 `ModuleEntry` 类型，核对后确认全部 23 个 builtin 从未真正使用过 lifecycle 回调，是零行为差异的纯类型扩展，非破坏性变更（commit `226c883`）。生产级 ring3 派发（挂死 bug 本身）仍未重试，`enter_loaded_module` 是文档化 stub | GOS 核心团队 |
 | v1.6 | 2026-08-13 | 记录第 6 项（`fork`）图层落地：`gos_supervisor::fork_process`——不依赖第 4/5 项（完全在图层，从不触碰 ring3/CR3），只依赖已落地的第 1/2/3.5 项 + §二 fork-a 选向。内存 CoW 那一半（fork-a 明确留在图外）未实现，是这个函数以外的独立 `k_vmm` 工作（commit `bf2c7ea`） | GOS 核心团队 |
+| v1.7 | 2026-08-13 | 记录 §四（信号）落地：`gos_runtime::{sigaction_set, sigaction_get, sigprocmask, post_posix_signal}`，全仓库唯一未被任何前序项阻塞的一节，只依赖已落地的第 2 项。修正原文"不需要新原语"的表述——投递载荷枚举 `Signal` 新增了 `Posix { number }` 变体（未复用 `Control`，正交性论证同 §三 CLOEXEC）；递送语义是真正 POSIX 正确的（阻塞信号计入 pending，解除屏蔽时补投，非简化丢弃）（commit `003f8dc`） | GOS 核心团队 |
 
-> 状态：**§五第 1-4 项均已落地（第 4 项 2026-08-12 实测通过）；第 6 项（`fork`）图层已落地（2026-08-13，`fork_process`）；§二（fork-a）与§三（CLOEXEC 新增属性字段）均已选向；exec/信号本体待实现——第 4 项证明了核心机制可行，第 5 项的类型阻塞（`ModuleEntryPoint`）已解，但生产级 ring3 派发本身仍卡在一个未定位的启动挂死 bug 上，尚未接入真实安装路径；第 6 项的内存 CoW 半边（fork-a 明确留在图外）未实现** · 提案日期：2026-08-05 · 配套：[ADR-014](./ADR-014-process-as-subgraph-compat-strategy.md)（§二进程=子图映射已落地；§六记录选向 B，本 ADR 是 B 自己要求的"各自独立 ADR"里第一个动笔的）、[ADR-018](./ADR-018-bootloader-uefi-migration.md)（真实 ELF header 解析证实内核当前加载在低半区 `0x200000`，是本 ADR §一发现的关键阻塞项的直接证据）
+> 状态：**§五第 1-4 项均已落地（第 4 项 2026-08-12 实测通过）；第 6 项（`fork`）图层已落地（2026-08-13，`fork_process`）；§四（信号）已落地（2026-08-13，`sigaction`/`sigprocmask`）；§二（fork-a）与§三（CLOEXEC 新增属性字段）均已选向；exec 本体待实现——第 4 项证明了核心机制可行，第 5 项的类型阻塞（`ModuleEntryPoint`）已解，但生产级 ring3 派发本身仍卡在一个未定位的启动挂死 bug 上，尚未接入真实安装路径；第 6 项的内存 CoW 半边（fork-a 明确留在图外）未实现** · 提案日期：2026-08-05 · 配套：[ADR-014](./ADR-014-process-as-subgraph-compat-strategy.md)（§二进程=子图映射已落地；§六记录选向 B，本 ADR 是 B 自己要求的"各自独立 ADR"里第一个动笔的）、[ADR-018](./ADR-018-bootloader-uefi-migration.md)（真实 ELF header 解析证实内核当前加载在低半区 `0x200000`，是本 ADR §一发现的关键阻塞项的直接证据）
 >
 > 口径：用户在选定 ADR-014 选项 B 时明确追加约束（原话）："并且要做成适合图论构造的形式"——本 ADR 的方法论因此倒过来：先问"这件事在'一切皆图重写'模型里最自然的图操作是什么"，再检验它是否满足 POSIX 语义期望，不允许"POSIX 语义 + 图数据库外壳"这种退化写法。
 
@@ -89,6 +90,12 @@
 不需要新原语——直接复用已存在的 `RuntimeEdgeType::Signal`（`0x04`，[ADR-001 §2.3](./ADR-001-edge-algebra-constitution.md) 早已定义）和真实、已测试的 `post_signal`/`drain_control_signal` 投递路径。
 
 真正缺的两样东西都不是图结构问题，是**进程节点的本地状态**问题：`sigprocmask`（屏蔽表）和 `sigaction`（handler 注册表）——建议作为进程节点 `ExecutorContext` 的本地字段（与 fd 表——ADR-014 §2.2 的 `[EdgeId; N]` 投影——同一个"本地缓存，图是事实来源"的既有风格），不需要图层面的新设计，只需要新的进程 state schema 字段。这一节相对确定，不构成本 ADR 门禁的一部分。
+
+**已落地（2026-08-13）**——`gos_runtime::{sigaction_set, sigaction_get, sigprocmask, post_posix_signal}`（commit `003f8dc`）。落地时发现原文"不需要新原语"这句话需要一点修正：`RuntimeEdgeType::Signal`（图边种类）确实不需要动，但投递*载荷*枚举 `Signal` 新增了一个 `Posix { number: u8 }` 变体，没有复用已有的 `Signal::Control { cmd, val }`——`Control` 的 cmd 字节空间是已经被多个互不相关子系统（AI/net/chat/IME/GPU 的 `*_CONTROL_*` 常量)非正式瓜分的总线，而信号号受完全不同的状态（mask/disposition）门控，不是又一个子系统的 dispatch cmd；和 §三 CLOEXEC 拒绝复用现有位的正交性论证同源。新增变体触发的穷尽匹配连锁（编译器报错定位，非人工审计）touched：`gos-runtime` 自己的 trace/display 辅助函数、5 个共享同一份复制粘贴 `signal_kind_code` 的驱动 `pre.rs`、2 个完全穷尽的 `proc.rs` 派发——其余引用处本就带 `_ =>` 通配分支，未受影响。
+
+状态用 `GraphRuntime` 已有的"结构体套数组"风格实现（与 `node_trace`/`node_log` 同款）：`sig_mask`/`sig_pending: [u64; MAX_NODES]`（每 bit 一个信号号，bit n = 信号 n+1，对齐 glibc `sigset_t` 惯例）+ `sig_disposition: [u128; MAX_NODES]`（每信号 2 bit）。`sigaction` 的"handler 注册"没有做成函数指针——这个模型里每个节点本来就只有一个 `on_event` 派发入口，`Catch` 的含义就是"放行到那个入口"，不是"调用另一个函数"。递送是真正符合 POSIX 语义的，不是简化版：被屏蔽的信号计入 `pending`，`sigprocmask` 解除屏蔽的那一刻立即补投，不会被静默丢弃；`SIGKILL`/`SIGSTOP` 完全绕过屏蔽/disposition 两道门，且它们的 mask/disposition 位永远无法被设置（真实 POSIX 同款行为，不是 GOSKernel 自创限制）。
+
+**故意不做的部分**：每个信号号的默认*动作*（例如 `SIGTERM` 真实 POSIX 默认动作是终止进程）——`fork` 产生的子节点目前没有"终止任意一个图进程节点"这个通用原语可挂，这是比"信号状态"更深一层、本节原文没有要求的东西，留给需要它的调用方自己决定。验证：`gos-runtime-harness` 50/50（新增 5 个测试）、`gos-supervisor-harness` 27/27、`gos-shadow-kernel-harness` 19/19、`gos-boot-harness` 11/11、`cargo check --workspace` 与 `x86_64-gos-kernel.json` 目标均干净、`verify-graph-architecture.ps1` 干净。
 
 ## 五、建议的落地顺序（供参考，不是门禁内容）
 
