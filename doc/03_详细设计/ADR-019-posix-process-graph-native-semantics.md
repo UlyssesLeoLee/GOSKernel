@@ -4,7 +4,7 @@
 |---|---|
 | 文档编号 | GOS-DOC-03-05 |
 | 所属阶段 | 03・详细设计（ADR） |
-| 版本 / 状态 | v1.7 / **提案（部分已落地，§二/§三选向已闭环，§五第 4 项核心机制实测通过，第 5 项类型阻塞已解，第 6 项图层已落地，§四信号已落地）** |
+| 版本 / 状态 | v1.8 / **提案（部分已落地，§二/§三选向已闭环，§五第 4 项核心机制实测通过，第 5 项类型阻塞已解，第 6 项图层+内存 CoW 机制均已落地（未接到一起），§四信号已落地）** |
 | 作成 / 审核 / 批准 | GOS 核心团队 / 待全员评审 / §五-1~4 均已落地，§二/§三均已选向，exec/fork/信号本体待实现 |
 | 基线日期 | 2026-08-05 |
 | 最终更新 | 2026-08-12（记录 §五 第 4 项：loader 复用到隔离域的核心机制落地，QEMU 实测通过） |
@@ -21,8 +21,9 @@
 | v1.5 | 2026-08-13 | 记录第 5 项（`exec`）阻塞点 (a) 已解决：`gos_protocol::ModuleEntryPoint`（`Native`/`Loaded { entry_offset }`）取代 `ModuleDescriptor.entry` 原来的 `ModuleEntry` 类型，核对后确认全部 23 个 builtin 从未真正使用过 lifecycle 回调，是零行为差异的纯类型扩展，非破坏性变更（commit `226c883`）。生产级 ring3 派发（挂死 bug 本身）仍未重试，`enter_loaded_module` 是文档化 stub | GOS 核心团队 |
 | v1.6 | 2026-08-13 | 记录第 6 项（`fork`）图层落地：`gos_supervisor::fork_process`——不依赖第 4/5 项（完全在图层，从不触碰 ring3/CR3），只依赖已落地的第 1/2/3.5 项 + §二 fork-a 选向。内存 CoW 那一半（fork-a 明确留在图外）未实现，是这个函数以外的独立 `k_vmm` 工作（commit `bf2c7ea`） | GOS 核心团队 |
 | v1.7 | 2026-08-13 | 记录 §四（信号）落地：`gos_runtime::{sigaction_set, sigaction_get, sigprocmask, post_posix_signal}`，全仓库唯一未被任何前序项阻塞的一节，只依赖已落地的第 2 项。修正原文"不需要新原语"的表述——投递载荷枚举 `Signal` 新增了 `Posix { number }` 变体（未复用 `Control`，正交性论证同 §三 CLOEXEC）；递送语义是真正 POSIX 正确的（阻塞信号计入 pending，解除屏蔽时补投，非简化丢弃）（commit `003f8dc`） | GOS 核心团队 |
+| v1.8 | 2026-08-13 | 记录 §二 fork-a 内存 CoW 机制落地：`k_vmm::{fork_cow_range, resolve_cow_write_fault}`，独立 QEMU 探针（`cow_probe.rs`）实测 PASS（commit `b411739`）。与已落地的图层（`fork_process`，commit `bf2c7ea`）仍是两个分开验证、尚未接到一起的能力——真正的桥接（`fork_process` 拿到真实域根）留给下一次 | GOS 核心团队 |
 
-> 状态：**§五第 1-4 项均已落地（第 4 项 2026-08-12 实测通过）；第 6 项（`fork`）图层已落地（2026-08-13，`fork_process`）；§四（信号）已落地（2026-08-13，`sigaction`/`sigprocmask`）；§二（fork-a）与§三（CLOEXEC 新增属性字段）均已选向；exec 本体待实现——第 4 项证明了核心机制可行，第 5 项的类型阻塞（`ModuleEntryPoint`）已解，但生产级 ring3 派发本身仍卡在一个未定位的启动挂死 bug 上，尚未接入真实安装路径；第 6 项的内存 CoW 半边（fork-a 明确留在图外）未实现** · 提案日期：2026-08-05 · 配套：[ADR-014](./ADR-014-process-as-subgraph-compat-strategy.md)（§二进程=子图映射已落地；§六记录选向 B，本 ADR 是 B 自己要求的"各自独立 ADR"里第一个动笔的）、[ADR-018](./ADR-018-bootloader-uefi-migration.md)（真实 ELF header 解析证实内核当前加载在低半区 `0x200000`，是本 ADR §一发现的关键阻塞项的直接证据）
+> 状态：**§五第 1-4 项均已落地（第 4 项 2026-08-12 实测通过）；第 6 项（`fork`）图层（`fork_process`）与内存 CoW 机制（`k_vmm::fork_cow_range`/`resolve_cow_write_fault`）均已落地（均 2026-08-13），但两半尚未接到一起；§四（信号）已落地（2026-08-13，`sigaction`/`sigprocmask`）；§二（fork-a）与§三（CLOEXEC 新增属性字段）均已选向；exec 本体待实现——第 4 项证明了核心机制可行，第 5 项的类型阻塞（`ModuleEntryPoint`）已解，但生产级 ring3 派发本身仍卡在一个未定位的启动挂死 bug 上，尚未接入真实安装路径；CoW 机制也还没接入 `k-idt` 真实的 `#PF` 路径，同样是故意留白** · 提案日期：2026-08-05 · 配套：[ADR-014](./ADR-014-process-as-subgraph-compat-strategy.md)（§二进程=子图映射已落地；§六记录选向 B，本 ADR 是 B 自己要求的"各自独立 ADR"里第一个动笔的）、[ADR-018](./ADR-018-bootloader-uefi-migration.md)（真实 ELF header 解析证实内核当前加载在低半区 `0x200000`，是本 ADR §一发现的关键阻塞项的直接证据）
 >
 > 口径：用户在选定 ADR-014 选项 B 时明确追加约束（原话）："并且要做成适合图论构造的形式"——本 ADR 的方法论因此倒过来：先问"这件事在'一切皆图重写'模型里最自然的图操作是什么"，再检验它是否满足 POSIX 语义期望，不允许"POSIX 语义 + 图数据库外壳"这种退化写法。
 
@@ -72,6 +73,10 @@
 本 ADR 不在两者间拍板——这是"图论原生"这个约束第一次真正遇到"没有免费答案"的地方，值得你亲自决定。
 
 **选向记录（2026-08-11）——fork-a**。理由：复用成熟的 x86 硬件 CoW 机制，不必现场发明"页面节点粒度"这个目前完全没有先例的问题；`MAX_NODES=128` 的容量墙（fork-b 会立刻撞上——每进程一节点、每 fd 一边，23 个 builtin 模块已占用节点在先）在有真实需求前不必提前背负。fork-b 延后到出现真实需求时再议，不是否定，只是排序。此选向解除了 §五 第 6 项（`fork`）依赖的一半（§三 CLOEXEC 位表示方式仍待选向，见该节）。详见 [docs/plans/2026-08-11-v3-posix-process-line-design.md](../../docs/plans/2026-08-11-v3-posix-process-line-design.md)。
+
+**内存 CoW 机制已落地（2026-08-13）**——`k_vmm::{fork_cow_range, resolve_cow_write_fault}`（commit `b411739`）：`fork_cow_range` 把父域某段 VA 镜像进子域（只读页直接别名共享，永远安全；可写页转为"共享只读、直到任一方写入")；`resolve_cow_write_fault` 是故障侧的解析（最后一个共享方原地提权、不拷贝；其余任何人拿到真正的私有拷贝)。新增 `PageTableFlags::BIT_9`（硬件从不解释的 OS-available 位)作为"因 CoW 而只读"和"本来就永久只读"的判别标记，避免真正的只读页（.rodata 等)被一次杂散故障误提权。引用计数用一张有限大小的表（`MAX_COW_FRAMES=64`），只覆盖真正被 CoW 共享的帧，不是全物理内存——这是一个记录在案的真实上限，不是占位符。
+
+**故意留白的两处**（都 mirror 第 5 项已验证有效的纪律——先在隔离环境证明机制，再决定要不要接进共享的实时路径）：(a) 未接入 `fork_process`——需要先把 `gos-supervisor` 的模块/域体系和 `fork_process` 目前纯图层的子节点做桥接，这是一个独立的架构决定，不是顺手就能做的事；(b) 未接入 `k-idt` 真实的 `#PF` 路径——这是本项目里唯一"共享、永远活着"的代码，故意留给机制本身被复核之后的一个小而明确的后续任务，而不是在机制尚未证明前就去碰它。验证方式：新增 `gos-kernel/src/cow_probe.rs`（照抄 `loader_probe.rs` 的模式)——两个隔离域共享一个物理帧，直接调用 `resolve_cow_write_fault`（不经过真实 `#PF`，因为那条路径还没接)，同时练到拷贝路径（2 个共享方）和原地提权路径（最后一个共享方），并核对两个域互不泄漏内容。独立 QEMU 实例（串口重定向到文件，与任何实时会话隔离)实测：`fork-a copy-on-write probe: PASS`，之后内核继续干净跑到 steady-state；CR3 记账不受影响（仍 13/13——这几个探针设计上就绕过受追踪的 supervisor trampoline，与 `ring3_probe`/`loader_probe` 同样处理)。`cargo check --workspace` 与真实 `x86_64-gos-kernel.json` 目标均干净，`verify-graph-architecture.ps1` 干净。
 
 ## 三、exec 的图论原生语义
 
@@ -128,6 +133,8 @@
 
    **(a) 已解决（2026-08-13）**——`gos_protocol::ModuleEntryPoint`：`Native(ModuleEntry)` | `Loaded { entry_offset: u64 }`，取代 `ModuleDescriptor.entry` 原来的 `ModuleEntry` 类型。`entry_offset` 相对域的 `image_base`，供未来的 `enter_loaded_module` 在域映射完成后解析成绝对 VA。核对后发现全仓库只有 4 个生产构造点（23 个 builtin 共用同一个 `const fn` 构造器）+ 2 个测试专用描述符，且**全部**已经是 `ModuleEntry::NONE` 或纯 lifecycle-callback 字面量——`call_entry`/`instantiate_module`/`start_module`/`stop_module` 里 `entry.module_init/start/stop` 对所有 23 个真实 builtin 从未被调用过（真正的驱动 bring-up 走另一条独立路径，`main.rs`/`builtin_bundle.rs` 里各有注释印证），所以这不是"影响所有 23 个 builtin"的破坏性变更，是纯类型形状扩展，零行为差异。`start_module` 现有的 `Privilege::User` 门禁原样保留未动，`ModuleEntryPoint::Loaded` 分支新增的 `Supervisor::enter_loaded_module`（当前固定返回 `ModuleRejected`，注释指回本节的挂死记录)因此在门禁打开之前是不可达代码——先把类型形状铺好，真正的 ring3 派发留给挂死 bug 有新线索时再接，不在这次顺带重试。验证：`gos-supervisor-harness` 26/26、`gos-shadow-kernel-harness` 19/19、`cargo check --workspace` 与 `x86_64-gos-kernel.json` 目标均干净。详见 commit `226c883`。(b)(c) 仍未动，留给挂死 bug 本身的下一次尝试。
 6. **`fork`**——依赖第 1、2、3.5 项 + 你在 §二 fork-a/fork-b 之间的选择（已选 fork-a，2026-08-11：内存留在图外，走 x86 硬件 CoW，见 [V3 路线图重定基](../../docs/plans/2026-08-11-v3-posix-process-line-design.md)）。**图这一半已落地（2026-08-13）**——`gos_supervisor::fork_process`：`apply_cypher_create_node` 铸造子节点（沿用父节点的 `node_type`/`entry_policy`/`executor_id`）+ 遍历父节点出边、逐条对 `Use`/`Call` 边执行 `apply_cypher_mutation(AddEdge{from:子, to:同, edge_kind:同})`，走已验证过的门禁，不发明批量克隆原语。这一项之所以能跳过第 4/5 项先落地，是因为它完全在图层，从不触碰 ring3/CR3——与第 4/5 项共用的只是"进程=节点"这个第 1/2 项已经确立的地基，不依赖 loader/ring3 机制本身。**故意不做的一半**：x86 硬件 CoW（`k_vmm` 页表层面的写时复制)——fork-a 选向明确把内存留在图外，这是这个函数以外的独立 `k_vmm` 操作，未实现；调用方想要完整 POSIX `fork()` 语义需要自己把这一半接上。新增 `MUTATION_GATE_FORK_SOURCE_UNKNOWN`（1005）。验证：`gos-supervisor-harness` 27/27（新增 `fork_process_clones_use_and_call_edges_only`）、`gos-shadow-kernel-harness` 19/19、`cargo check --workspace` 与 `x86_64-gos-kernel.json` 目标均干净。详见 commit `bf2c7ea`。
+
+   **内存 CoW 那一半，机制本身也已落地（2026-08-13）**——`k_vmm::{fork_cow_range, resolve_cow_write_fault}`，详见 §二自己的记录（commit `b411739`）。但 `fork_process` 还没有调用它——两半目前是分开验证过、但没有接到一起的两个独立能力。真正的"一次 `fork()` 调用同时产生图边克隆 + 内存 CoW"仍待做，需要先决定 `fork_process` 这个纯图层子节点要怎么获得一个真正的 `k_vmm` 域根（今天只有 `gos-supervisor` 追踪的 `ModuleRecord` 才有域；`fork_process` 铸造的子节点完全不在那套体系里）——这是比"接一下就行"更深的桥接决定，不在本次范围内。
 7. **信号**——依赖第 2 项（进程节点要先能被参数化铸造），§四本身语义已经清楚，实现上相对独立。
 
 ## 六、门禁
