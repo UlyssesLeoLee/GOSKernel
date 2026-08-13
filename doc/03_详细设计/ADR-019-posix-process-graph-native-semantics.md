@@ -4,10 +4,10 @@
 |---|---|
 | 文档编号 | GOS-DOC-03-05 |
 | 所属阶段 | 03・详细设计（ADR） |
-| 版本 / 状态 | v1.3 / **提案（部分已落地，§二/§三选向已闭环）** |
-| 作成 / 审核 / 批准 | GOS 核心团队 / 待全员评审 / §五-1~3.5 地基工作已落地，§二/§三均已选向，exec/fork/信号本体待实现 |
+| 版本 / 状态 | v1.4 / **提案（部分已落地，§二/§三选向已闭环，§五第 4 项核心机制实测通过）** |
+| 作成 / 审核 / 批准 | GOS 核心团队 / 待全员评审 / §五-1~4 均已落地，§二/§三均已选向，exec/fork/信号本体待实现 |
 | 基线日期 | 2026-08-05 |
-| 最终更新 | 2026-08-11（记录 §三 CLOEXEC 选向：新增属性字段，理由见 ADR-001 正交性论证） |
+| 最终更新 | 2026-08-12（记录 §五 第 4 项：loader 复用到隔离域的核心机制落地，QEMU 实测通过） |
 
 **变更履历**
 
@@ -17,8 +17,9 @@
 | v1.1 | 2026-08-11 | 纳入日系工程阶段目录（03_详细设计）；补充文档管理信息；核实 §五-3「ring3 syscall trampoline 验证」（commit `6e97f8a`）同日期（2026-08-05）也已落地，正文与 `doc/` 根目录原文一致，仅路径调整，未做实质改写 | GOS 核心团队 |
 | v1.2 | 2026-08-11 | 记录 §二 fork-a/fork-b 选向（选 fork-a：内存留在图外，走 x86 硬件 CoW）；新增 §五-3.5「CreateNode 审计洞 + `ReceptiveEdgeKind::Call`」并已落地（commit `b32cf39`）——V3 路线图重定基（[docs/plans/2026-08-11-v3-posix-process-line-design.md](../../docs/plans/2026-08-11-v3-posix-process-line-design.md)）核对代码时发现的两个真实缺口，第 6 项（`fork`）的地基 | GOS 核心团队 |
 | v1.3 | 2026-08-11 | 记录 §三 CLOEXEC 选向：新增 `EdgeSpec` 属性字段，不复用现有原语位——重读 ADR-001 §三后确认这不只是"倾向"而是宪法层面的必然（复用现有位会破坏正交性，与 ADR-001 驳回 `Subscribe` 做第 5 原语位同一论证）；故意不在本次铺开全仓库 15 处 `EdgeSpec` 构造点（今天没有消费方，留给 §五 第 5 项 `exec` 落地时一起做）。§二/§三均已闭环，§六门禁从"半开"变为"只待 fork/exec/信号自身实现"，无更多选向阻塞 | GOS 核心团队 |
+| v1.4 | 2026-08-12 | 记录 §五 第 4 项核心机制落地：per-segment 页权限（`LoadSegment::perms()` + `k_vmm::map_module_segments`，commit `032bb94`）+ 真机实测（`loader_probe.rs`，QEMU 实测 `isolated-domain loader probe: PASS`，commit `457ad16`）——第一次证明通过真实 loader 管线加载的模块能在隔离域自己的页表里跑通 ring3。调研过程中发现两个此前未被记录的真实缺口（域镜像窗口整块 `NO_EXECUTE`、三个域窗口都没有 `USER_ACCESSIBLE`），已随本项修复。仍未接入 `gos-supervisor` 真实安装路径，留给第 5 项 | GOS 核心团队 |
 
-> 状态：**§五第 1-3.5 项（选项无关的地基工作）已落地；§二（fork-a）与§三（CLOEXEC 新增属性字段）均已选向，2026-08-11；exec/fork/信号本体待实现（依赖 §五第 4 项 loader 复用，尚未开始）** · 提案日期：2026-08-05 · 配套：[ADR-014](./ADR-014-process-as-subgraph-compat-strategy.md)（§二进程=子图映射已落地；§六记录选向 B，本 ADR 是 B 自己要求的"各自独立 ADR"里第一个动笔的）、[ADR-018](./ADR-018-bootloader-uefi-migration.md)（真实 ELF header 解析证实内核当前加载在低半区 `0x200000`，是本 ADR §一发现的关键阻塞项的直接证据）
+> 状态：**§五第 1-4 项均已落地（第 4 项 2026-08-12 实测通过）；§二（fork-a）与§三（CLOEXEC 新增属性字段）均已选向；exec/fork/信号本体待实现——第 4 项证明了核心机制可行，但还没接入真实安装路径** · 提案日期：2026-08-05 · 配套：[ADR-014](./ADR-014-process-as-subgraph-compat-strategy.md)（§二进程=子图映射已落地；§六记录选向 B，本 ADR 是 B 自己要求的"各自独立 ADR"里第一个动笔的）、[ADR-018](./ADR-018-bootloader-uefi-migration.md)（真实 ELF header 解析证实内核当前加载在低半区 `0x200000`，是本 ADR §一发现的关键阻塞项的直接证据）
 >
 > 口径：用户在选定 ADR-014 选项 B 时明确追加约束（原话）："并且要做成适合图论构造的形式"——本 ADR 的方法论因此倒过来：先问"这件事在'一切皆图重写'模型里最自然的图操作是什么"，再检验它是否满足 POSIX 语义期望，不允许"POSIX 语义 + 图数据库外壳"这种退化写法。
 
@@ -101,8 +102,11 @@
    - **CreateNode 绕过审计门禁**：`gos_supervisor::apply_cypher_mutation` 是 edge-scoped 的，整体拒绝 `CreateNode`，导致两个真实调用点（`k-shell::gpm_install_raw`、`k-chat::ai_approve`）都直接掉到 `gos_cypher_mut::apply_mutation` 对裸 `RuntimeDispatcher` 调用，完全跳过审计信封——这是一个当下就存在的 Parity 不变式缺口，不是假设性风险。新增 `gos_supervisor::apply_cypher_create_node`（`NodeId` 返回值，不做 owner-lifecycle 门禁——新节点此刻还不存在，没有"owner"可言）作为 `apply_cypher_mutation` 的姊妹函数，两个调用点均已改接。谁能请求非 Vector 节点类型仍然不在本次范围内，行为不变。
    - **`ReceptiveEdgeKind` 缺 `Call` 变体**：§二 fork 的能力克隆机制（"遍历父节点每条 `Use`/`Call` 出边，对每条边执行 `AddEdge`"）today 没有 `Call` 这个边类型可传——原枚举只有 `Mount`/`Use`/`Depend`/`Link`。补上后，穿透了全部穷尽匹配点，包括第一遍排查漏掉的两处：`edge_exists_by_kind` 与 `GraphRuntime` 自己的另一份独立 `MutationDispatcher` 实现（服务于 boot-manifest 自愈路径）——后者的边键字符串约定（`"cypher.Call"`，大写）与 `RuntimeDispatcher` 实现（`"cypher.call"`，小写）本就不一致，这是修复前就存在的分歧，本次未统一，按兼容各自局部约定处理。没有 shell 关键字暴露 `Call`（与 `Depend` 同一先例），只有特权 Rust 侧调用方（未来的 fork 实现）能直接构造它。
    验证：四个受影响 host-test harness 全绿（`gos-runtime-harness` 43/43、`gos-supervisor-harness` 26/26、`gos-boot-harness` 11/11、`gos-shadow-kernel-harness` 19/19），`cargo check --workspace` 干净。详见 commit `b32cf39`。
-4. **`gos-loader` 的 ET_DYN 解析器复用到新的隔离加载路径**——解析/重定位逻辑复用，加载目标从"内核空间"换成"isolated domain"，依赖第 1 项。
-5. **`exec`**——依赖第 1、2、4 项，不依赖 `fork`，可以先做。
+4. **`gos-loader` 的 ET_DYN 解析器复用到新的隔离加载路径**——✅ **核心机制已落地并实测通过（2026-08-12）**。分两片：
+   - **切片一（per-segment 页权限）**：调研发现两个此前从未被记录过的真实缺口——`k_vmm::create_isolated_address_space` 的镜像窗口整体映射成一块 `NO_EXECUTE`，不区分 PT_LOAD 段各自的 R/W/X（`LoadSegment` 自己的文档注释早就说"decide page protection per segment"，但下游从未真的读过 `PF_X`/`PF_W`/`PF_R`）；三个域窗口（镜像/栈/IPC）都没设 `USER_ACCESSIBLE`——ring3 syscall trampoline 探针（§五-3）能跑通，纯粹是因为它自己另外映射了一个 `USER_ACCESSIBLE` 页，从没有代码真的通过这条路径够到过 ring3。新增 `LoadSegment::perms()`（`gos-loader`，host 测试覆盖，纯 bool 返回值不依赖 `x86_64` 类型）+ `k_vmm::map_module_segments`（真正逐段映射，正确 R/W/X + `USER_ACCESSIBLE`，从已铺好的 `load_etdyn` 镜像缓冲区按页对齐拷贝字节——自审时在编译前抓到一处真实的偏移量算错：把目的页内偏移和源段内偏移搞混，段不是恰好页对齐时会导致拷贝错位，已修正）。`gos-runtime-harness` 45/45（含新增的多段权限/`.bss` 覆盖测试）。详见 commit `032bb94`。
+   - **切片二（真机实测）**：`crates/gos-kernel/src/loader_probe.rs`——用真实 `gos_loader::gosmod::load_etdyn` 管线（而非手写字节)构造一个最小 ET_DYN，跑通"解析 → 拷贝进已分配好的隔离域 → 逐段映射正确权限 → CR3 切换进域 → ring3 执行 → 触发哨兵 syscall → 域外确认"全链路，复用（不修改、不重复）§五-3 已证明可靠的 `enter_ring3` 裸汇编——只把 `enter_ring3`/`FIRED` 提升到 `pub(crate)`，CR3 切换本身在安全 Rust 里做,能不碰这段 asm 就不碰。QEMU 实测：`isolated-domain loader probe: PASS`，CR3 记账仍然 13/13 平衡，boot 其余部分（graph ready 28/66、steady-state）不受影响；`xtask qemu` 无头冒烟测试确认没有把内核挂死（这条探针在 boot 路径上无条件跑，真正的风险是挂起而不是逻辑错误）。详见 commit `457ad16`。
+   **仍未做、留给第 5 项（`exec`）**：还没接进 `gos-supervisor` 真实的模块安装路径（探针自己选了独立的 VA，没有用域自己预留的镜像/栈/IPC 窗口）；域自己那三个预留窗口本身仍然没有 `USER_ACCESSIBLE`、镜像窗口仍然是整块映射——真实模块安装路径要用到它们时才需要补，本次探针刻意绕开以控制改动范围。
+5. **`exec`**——依赖第 1、2、4 项，不依赖 `fork`，可以先做。第 4 项的核心机制已证明可行，但"接进真实安装路径 + 域自身窗口的 per-segment/USER_ACCESSIBLE 化"是 `exec` 落地前仍需完成的部分。
 6. **`fork`**——依赖第 1、2、3.5 项 + 你在 §二 fork-a/fork-b 之间的选择（已选 fork-a，2026-08-11：内存留在图外，走 x86 硬件 CoW，见 [V3 路线图重定基](../../docs/plans/2026-08-11-v3-posix-process-line-design.md)）。
 7. **信号**——依赖第 2 项（进程节点要先能被参数化铸造），§四本身语义已经清楚，实现上相对独立。
 
@@ -112,4 +116,4 @@
 
 ---
 
-> **文档管理备注**：本文档正文与 `doc/ADR-019-posix-process-graph-native-semantics.md`（迁移前原文，保留作为历史存档，不做删除）内容曾一致，v1.2 起本文档（`doc/03_详细设计/` 路径）新增内容不再回写旧路径存根。截至本轮（2026-08-11）核实，§五第 1-3.5 项均已落地（commit `cf6a840`/`d8380cf`/`fc4c19a`/`6e97f8a`/`b32cf39`），§二/§三均已选向，门禁不再因"选向未定"而挡住实现——下一个真实、无待选向阻塞的可执行步骤是§五第 4 项。
+> **文档管理备注**：本文档正文与 `doc/ADR-019-posix-process-graph-native-semantics.md`（迁移前原文，保留作为历史存档，不做删除）内容曾一致，v1.2 起本文档（`doc/03_详细设计/` 路径）新增内容不再回写旧路径存根。截至本轮（2026-08-12）核实，§五第 1-4 项均已落地（commit `cf6a840`/`d8380cf`/`fc4c19a`/`6e97f8a`/`b32cf39`/`032bb94`/`457ad16`），§二/§三均已选向，门禁不再因"选向未定"而挡住实现——下一个真实、无待选向阻塞的可执行步骤是§五第 5 项（`exec`），第一步是把第 4 项证明可行的机制接入 `gos-supervisor` 真实安装路径。
