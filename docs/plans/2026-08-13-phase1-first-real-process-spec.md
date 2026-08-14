@@ -112,9 +112,9 @@ fn map_module(&mut self, handle: ModuleHandle) -> Result<(), SupervisorError> {
 
 `k-idt::gos_trap_normalizer`（[k-idt/src/lib.rs:104](../../crates/k-idt/src/lib.rs:104)）在 `frame.vector == 14` 分支最前面新增一次 `k_vmm::resolve_cow_write_fault(current_cr3, cr2)` 尝试；`Ok(true)` 直接 `return`（跳过下面的通用 fault 处理，`iretq` 正常恢复执行）；`Ok(false)` 或 `Err` 原样落回现有逻辑，零行为差异——这个改动对所有非 CoW 缺页完全不可见（`resolve_cow_write_fault` 内部第一步就是查 `COW_MARKER` 位，没设直接 `Ok(false)`）。
 
-### H. CLOEXEC 属性字段
+### H. CLOEXEC 属性字段 —— 尝试后撤回，维持原判
 
-`gos_protocol::EdgeSpec` 新增 `pub cloexec: bool`（默认 `false`），过 ADR-015 minor-bump checklist。真正的消费方在"exec 替换正在运行进程的镜像"这个操作里（清空非 CLOEXEC 的 `Use`/`Call` 出边）——这个操作本身不在本阶段范围内（见"范围外"），字段本身可以先落地但不强求本阶段内被消费。
+`gos_protocol::EdgeSpec` 新增 `pub cloexec: bool` 在结构体定义层面很小，但真正试着加了之后发现：全仓库 `grep "EdgeSpec {"` 命中 **209 个文件**，不是本 ADR 当初记录的 15 个——差距的主体是 117 个 `graph_topoN` host-test harness，每个都有自己的字面量构造点，不经过任何共享工厂函数。Rust 的字段新增没有"默认值"这回事，除非每个构造点都显式加 `..Default::default()`（今天没有一个这么写)，所以"新增一个末尾字段"在这里等价于"必须动 209 个文件"。这比 ADR §三原文估计的成本高一个数量级,原文那句"现在铺开只是让字段挂在那里,换 15 处 diff 换不来验证价值"的论证只会更成立,不会不成立——已撤回（`git checkout`），维持"字段与 exec 真正的消费逻辑（清空非 CLOEXEC 边）一起落地"这个原判,不在本阶段单独做。
 
 ### I. 故障注入 harness
 
