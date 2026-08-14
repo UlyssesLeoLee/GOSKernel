@@ -85,6 +85,14 @@ pub enum SupervisorError {
     DomainCreateFailed,
     DomainTeardownFailed,
     AbiVersionMismatch,
+    /// ADR-019 §五 Phase 1 step D — `map_loaded_segments`'s re-run of
+    /// `gos_loader::gosmod::load_etdyn` against the domain's real
+    /// `image_base` failed (distinct from `DomainCreateFailed`, which is
+    /// specifically `k_vmm::create_isolated_address_space` itself).
+    LoadedModuleLayoutFailed,
+    /// ADR-019 §五 Phase 1 step D — `k_vmm::map_module_segments` failed
+    /// after a successful layout.
+    LoadedModuleMapFailed,
 }
 
 /// One row in the `module_page` / `ps` listing.
@@ -442,7 +450,7 @@ fn map_loaded_segments(domain: &ModuleDomain, image_bytes: &[u8]) -> Result<(), 
     }
     let mut scratch = LAYOUT_SCRATCH.lock();
     let loaded = gos_loader::gosmod::load_etdyn(image_bytes, &mut scratch[..], domain.image_base)
-        .map_err(|_| SupervisorError::DomainCreateFailed)?;
+        .map_err(|_| SupervisorError::LoadedModuleLayoutFailed)?;
     unsafe {
         k_vmm::map_module_segments(
             domain.root_table_phys,
@@ -450,7 +458,7 @@ fn map_loaded_segments(domain: &ModuleDomain, image_bytes: &[u8]) -> Result<(), 
             &scratch[..loaded.image_size as usize],
             loaded.segments(),
         )
-        .map_err(|_| SupervisorError::DomainCreateFailed)
+        .map_err(|_| SupervisorError::LoadedModuleMapFailed)
     }
 }
 
@@ -1278,12 +1286,43 @@ impl Supervisor {
         let base = DOMAIN_BASE + ((domain_id.0 - 1) * DOMAIN_STRIDE);
         let image_len = source.image_len();
         let image_base = base;
+        // ADR-019 §五 Phase 1 -- round up to a page boundary before using
+        // this to place the *next* window. Every pre-Phase-1 caller's
+        // image_len came from DEFAULT_IMAGE_WINDOW (already page-sized),
+        // so this rounding was always a no-op and the bug this closes
+        // was never reachable: a Loaded module's image_len is a real
+        // segment's raw byte size (e.g. 9), and map_anonymous_window's
+        // Page::containing_address rounds the *mapped* window down to a
+        // page boundary regardless -- leaving stack_base (and stack_top,
+        // which enter_ring3 uses as the ring3 RSP) pointing a few bytes
+        // past the actual mapped stack window's end, into unmapped
+        // memory. Real symptom: a silent hang after a successful iretq
+        // (confirmed via an inline pre-iretq serial marker -- ring3 was
+        // genuinely entered, then presumably faulted immediately on
+        // first stack touch with no valid TSS.RSP0 to handle it).
+        const PAGE_SIZE: u64 = 0x1000;
+        let image_len = (image_len + PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
         let stack_base = image_base + image_len + 0x10_000;
         let ipc_base = stack_base + DEFAULT_STACK_WINDOW + 0x10_000;
         let heap_base = ipc_base + DEFAULT_IPC_WINDOW + 0x10_000;
+        // ADR-019 §五 Phase 1 step D — a Loaded-format module gets its
+        // image window populated later, per-segment, by
+        // map_loaded_segments (once this domain's real image_base
+        // exists). Passing the real image_len here would make this call
+        // blanket-map the same pages map_loaded_segments then tries to
+        // map_to again -- map_to fails on an already-mapped page, so
+        // this MUST stay 0 for Loaded sources. Offset math above still
+        // uses the (page-rounded) image_len so the domain's other
+        // windows don't overlap the image space regardless of which
+        // path populates it.
+        let mapped_image_len = if matches!(source.entry_point(), ModuleEntryPoint::Loaded { .. }) {
+            0
+        } else {
+            image_len
+        };
         let root_table_phys = create_domain_root(
             image_base,
-            image_len,
+            mapped_image_len,
             stack_base,
             DEFAULT_STACK_WINDOW,
             ipc_base,

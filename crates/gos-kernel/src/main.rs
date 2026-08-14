@@ -9,6 +9,7 @@ mod fbtest;
 mod kfont;
 mod loader_probe;
 mod mtrr;
+mod real_process_probe;
 mod ring3;
 mod ring3_indirect_probe;
 mod ring3_multidomain_probe;
@@ -248,6 +249,22 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
             "ring3 indirect-entry (ModuleReturn) probe: {}", if fired { "PASS" } else { "FAIL (no syscall)" }),
         Err(reason) => log!(LogLevel::Info, *b"BOOT\0\0\0\0\0\0\0\0\0\0\0\0",
             "ring3 indirect-entry (ModuleReturn) probe: FAIL ({})", reason),
+    }
+
+    // Boot-time self-test (ADR-019 §五 Phase 1 verification): the whole
+    // point of this phase -- a synthetic module installed through the
+    // *real*, public install_loaded_module + bring_up_module lifecycle
+    // (Privilege::User gate, map_module's Loaded branch, registered
+    // ring3 dispatch, all reached the way a real caller would reach
+    // them) actually ends up Running, not just that the pieces work in
+    // isolation.
+    match unsafe { real_process_probe::run() } {
+        Ok(true) => log!(LogLevel::Info, *b"BOOT\0\0\0\0\0\0\0\0\0\0\0\0",
+            "real process install-and-run probe: PASS"),
+        Ok(false) => log!(LogLevel::Info, *b"BOOT\0\0\0\0\0\0\0\0\0\0\0\0",
+            "real process install-and-run probe: FAIL (not Running)"),
+        Err(reason) => log!(LogLevel::Info, *b"BOOT\0\0\0\0\0\0\0\0\0\0\0\0",
+            "real process install-and-run probe: FAIL ({})", reason),
     }
 
     // Boot-time sanity check (ADR-019 §五-1): every bracketed native
