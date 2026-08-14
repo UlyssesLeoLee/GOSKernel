@@ -1627,3 +1627,52 @@ fn capability_check_agrees_with_real_claim_resource_lifecycle() {
         "capability_check must agree no Grant path exists once the real claim is released"
     );
 }
+
+// ── Phase 1 step I: fault injection ───────────────────────────────────────
+//
+// install_loaded_module's first step is gos_loader::elf::parse, which
+// already returns Err(ElfError) cleanly for both a too-short buffer and
+// one with a corrupted e_ident magic (crates/gos-loader/src/elf.rs) --
+// this test proves that rejection actually propagates all the way through
+// install_loaded_module -> SupervisorError::ModuleRejected instead of
+// panicking or silently installing a garbage module.
+#[test]
+fn install_loaded_module_rejects_truncated_elf() {
+    let _guard = test_guard();
+    reset_state();
+    bootstrap(0);
+
+    // Too short to even hold e_ident (ElfError::TooSmall).
+    let truncated = [0u8; 16];
+    assert_eq!(
+        gos_supervisor::install_loaded_module(&truncated),
+        Err(SupervisorError::ModuleRejected),
+        "a buffer shorter than the ELF header must be rejected, not panic"
+    );
+
+    let snap = snapshot().expect("snapshot");
+    assert_eq!(snap.live_instances, 0, "a rejected install must not leak any state");
+}
+
+#[test]
+fn install_loaded_module_rejects_bad_magic() {
+    let _guard = test_guard();
+    reset_state();
+    bootstrap(0);
+
+    // 64 bytes (enough to pass the length check) but the magic bytes
+    // (0x7f 'E' 'L' 'F') are corrupted (ElfError::BadMagic).
+    let mut bad_magic = [0u8; 64];
+    bad_magic[0] = 0x7f;
+    bad_magic[1] = b'X'; // should be 'E'
+    bad_magic[2] = b'L';
+    bad_magic[3] = b'F';
+    assert_eq!(
+        gos_supervisor::install_loaded_module(&bad_magic),
+        Err(SupervisorError::ModuleRejected),
+        "a corrupted ELF magic must be rejected, not panic"
+    );
+
+    let snap = snapshot().expect("snapshot");
+    assert_eq!(snap.live_instances, 0, "a rejected install must not leak any state");
+}

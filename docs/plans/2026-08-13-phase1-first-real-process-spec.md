@@ -116,9 +116,13 @@ fn map_module(&mut self, handle: ModuleHandle) -> Result<(), SupervisorError> {
 
 `gos_protocol::EdgeSpec` 新增 `pub cloexec: bool` 在结构体定义层面很小，但真正试着加了之后发现：全仓库 `grep "EdgeSpec {"` 命中 **209 个文件**，不是本 ADR 当初记录的 15 个——差距的主体是 117 个 `graph_topoN` host-test harness，每个都有自己的字面量构造点，不经过任何共享工厂函数。Rust 的字段新增没有"默认值"这回事，除非每个构造点都显式加 `..Default::default()`（今天没有一个这么写)，所以"新增一个末尾字段"在这里等价于"必须动 209 个文件"。这比 ADR §三原文估计的成本高一个数量级,原文那句"现在铺开只是让字段挂在那里,换 15 处 diff 换不来验证价值"的论证只会更成立,不会不成立——已撤回（`git checkout`），维持"字段与 exec 真正的消费逻辑（清空非 CLOEXEC 边）一起落地"这个原判,不在本阶段单独做。
 
-### I. 故障注入 harness
+### I. 故障注入 harness —— 已完成（2/3 类，第三类记录为范围外）
 
-`gos-supervisor-harness` 新增三类失败路径测试：坏 ELF（截断/损坏的 magic）经 `install_loaded_module` 干净拒绝；坏签名（`SecurityPolicy::RequireSigned` 下未签名模块）拒绝；越权 syscall（ring3 侧发一个不在 `SyscallNo` 表里的号）走 `_ => u64::MAX` (ENOSYS) 而非崩溃或挂起。
+`gos-supervisor-harness` 新增两个测试 `install_loaded_module_rejects_truncated_elf` / `install_loaded_module_rejects_bad_magic`：分别构造一个短于 ELF 头（64 字节）的缓冲区和一个 magic 字节被破坏的 64 字节缓冲区，断言 `gos_supervisor::install_loaded_module` 干净返回 `Err(SupervisorError::ModuleRejected)`（`gos_loader::elf::parse` 早已对两种情况分别返回 `ElfError::TooSmall`/`BadMagic`，这里验证的是错误确实一路传播到 `install_loaded_module` 而不是被吞掉或引发 panic），并断言拒绝后 `snapshot().live_instances == 0`（没有状态泄漏）。
+
+坏签名一类**在写这份规格前就已经存在**：`signature_gate_honours_security_policy`（[supervisor.rs:576](../../host-tests/gos-supervisor-harness/tests/supervisor.rs:576)）已经覆盖 `SecurityPolicy::RequireSigned` 下未签名模块被拒绝，以及 verifier 拒绝/接受两个分支——本阶段不需要再新增。
+
+第三类"越权 syscall 走 ENOSYS"**不做**：`rust_syscall_handler`（[gos-kernel/src/ring3.rs:188](../../crates/gos-kernel/src/ring3.rs:188)）的 `_ => u64::MAX` 分支本来就已经实现且本会话未改动过它——真正的缺口不是行为，是"这个函数活在 `gos-kernel` 这个只有 `main.rs`（`#![no_std] #![no_main]`，无 `[lib]`）的二进制 crate 里"，全仓库其他所有 host-testable 逻辑（`gos-supervisor`/`gos-runtime`/`gos-loader`/`gos-sign`……）都活在能同时编译到 host 和 `x86_64-gos-kernel.json` 的库 crate 里，这是本仓库一贯的分层方式，`ring3.rs` 只是因为要挨着 `syscall_entry` 的裸汇编所以留在了内核二进制里。要让它 host-testable 需要给 `gos-kernel` 加一个 `[lib]` target 单纯为了导出一个测试用函数——这个改动比这个测试本身的价值大,且原规格写"host-test，无需 QEMU"这个假设没有先核实"这段代码host能不能编译"就写了下去。真要验证只能走 QEMU（构造一段发送越界 syscall 号的 ring3 shellcode，观察内核既不崩溃也不挂起），这个成本和本阶段"低风险、可并行"的定位不匹配，留到需要真正验证 syscall 边界安全性的场景（比如 §五-G 之后需要写更完整的 ring3 ABI 回归测试时）一起做。
 
 ## 实现顺序
 
