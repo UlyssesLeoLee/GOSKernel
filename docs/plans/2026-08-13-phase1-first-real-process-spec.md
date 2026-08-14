@@ -104,9 +104,17 @@ fn map_module(&mut self, handle: ModuleHandle) -> Result<(), SupervisorError> {
 
 [gos-supervisor/src/lib.rs:1397](../../crates/gos-supervisor/src/lib.rs:1397) 现有的无条件拒绝改为：只有当 `ModuleEntryPoint` 是 `Native` 且 `Privilege::User` 同时成立时才拒绝（这个组合本来就没有意义——Ring0 编译进内核的函数指针没有理由整体当 ring3 代码跑）；`Loaded` + `User` 放行，落到 §五-5 已经接好的 `enter_loaded_module` → `ring3_enter_domain`。
 
-### F. `fork_process` ↔ `k_vmm` 域桥接
+### F. `fork_process` ↔ `k_vmm` 域桥接 —— 已完成（内存半边；可调度半边记录为后续范围）
 
-`fork_process`（图层，`gos_supervisor::fork_process`）今天铸造的子节点是纯图节点，没有 `ModuleRecord`/`ModuleDomain`。真正的 POSIX `fork()` 需要：子节点也有一个真实域根，且这个域根是父域根的 CoW 镜像（`k_vmm::fork_cow_range`，§二已证明可靠）。设计：`fork_process` 成功后，若父节点对应一个已 `Mapped`/`Running` 的 `ModuleRecord`，额外调用 `build_domain`（子节点自己的域框架）+ `k_vmm::fork_cow_range`（把父域的镜像/栈窗口 CoW 共享进子域）。这一步的具体子节点↔ModuleRecord 绑定方式是本阶段唯一还需要现场决定的点（见"实现时决定"）。
+落地方式和写这份规格时设想的不完全一样，记录一下现场决定：
+
+**`fork_cow_range` 的 `virt_base` 参数是父子共用同一个数值**——它对父根和子根各查一次同一个 `va`，不是"父 va → 子 va"两个独立坐标。这意味着子域不能像 `build_domain` 正常路径那样用 `next_domain` 计数器铸造一段全新地址区间（那是"每个域系统级唯一 VA 窗口"的隔离惯例），而必须复用父域**完全相同**的 `image_base`/`stack_base` 数值——两个域各自有独立页表根（`root_table_phys` 依旧两两不同，隔离性不受影响），这和真实 Unix 进程惯例一致：不同进程的正文/栈按约定落在相同 VA，靠页表而不是地址本身分隔。为此新增了 `Supervisor::fork_domain(parent: &ModuleDomain) -> Result<ModuleDomain, SupervisorError>`，是 `build_domain` 的一个变体：镜像/栈窗口以 `len=0` 传给 `create_domain_root`（只占坑、不预填充，供后续 CoW 写入），IPC 窗口照常新分配（子进程不继承父进程的 IPC 端点，这不是"要不要拷贝内存"的问题）。`fork_cow_windows`（`gos-supervisor/src/lib.rs`）沿用 `create_domain_root`/`map_loaded_segments` 已有的三路 `cfg` 拆分（真实 `k_vmm` / host-testing 桩 / 无 feature 报错桩）对镜像+栈两个窗口调用 `k_vmm::fork_cow_range`。
+
+**子节点↔ModuleRecord 绑定方式**（规格原文留白的点）：新增 `pub fn fork_module_domain(parent_module: ModuleHandle) -> Result<ModuleHandle, SupervisorError>`——对父模块的 `ModuleSource`（同一份镜像/段，未 `exec()` 前的 fork 本来就该跑同一个程序）再 `install_source` 出第二个 `ModuleRecord`，域用上面的 `fork_domain` 造。`fork_process`（图层）里新增一段 best-effort 桥接：若父 `NodeId` 的 `plugin_id`（`gos_runtime::plugin_id_for_node`）不是 `PROVISIONAL_PLUGIN_ID`（即真的被某个已装模块绑定过，`CycleRule` 故障路由已经在用这个 `PluginId`/`ModuleId` 字节相同的约定）就尝试 `fork_module_domain`；失败（模块没在跑、无隔离域、模块表满……)不让整个 `fork_process` 失败——图层 fork 已经成功，是这个函数对外的主承诺，域克隆是锦上添花,丢了不该拖累主路径。`fork_process_clones_use_and_call_edges_only` 这条既有测试的父节点是纯图节点（`PROVISIONAL_PLUGIN_ID`），验证了这条新增路径不影响原有行为。
+
+**范围边界（诚实记录,不是留白)**：新子模块的生命周期状态落在 `Mapped`（域建好，没有实例）,不是 `Running`。原因不是懒省事——这个仓库目前哪里都没有"挂起的 ring3 寄存器上下文快照"这个概念（fork 返回点需要的 RIP/RSP/通用寄存器现场),没有这个,调度器压根没有地方可以把这个新 `ModuleHandle` 派进去执行,给它状态 `Running` 只会是一句谎言。让它可调度是一块单独的、明显更大的工作（大概率牵涉调度器/中断返回路径),不在"给 fork 接一个真域"这个任务的范围内。`SupervisorError::ForkCowShareFailed` 是新增的错误变体,对应 `fork_cow_windows` 内部失败(区别于子域根分配本身失败的 `DomainCreateFailed`)。
+
+`host-tests/gos-supervisor-harness/tests/supervisor.rs` 新增两个测试：`fork_module_domain_clones_a_running_modules_isolated_domain`（直接调用,验证新 handle、`Mapped` 状态、`isolated_domains` 计数 +1、非 Running/未知 handle 干净拒绝）和 `fork_process_bridges_to_a_real_module_domain_when_parent_is_a_real_module`（验证 `fork_process` 的 best-effort 桥接真的触发了）。32/32（原 30 + 新增 2）通过；`gos-shadow-kernel-harness` 19/19、`cargo check --workspace`（真实内核 target）均无回归。
 
 ### G. CoW 接入真实 `#PF` 路径
 

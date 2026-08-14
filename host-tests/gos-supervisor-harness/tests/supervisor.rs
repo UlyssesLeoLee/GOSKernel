@@ -1636,6 +1636,109 @@ fn capability_check_agrees_with_real_claim_resource_lifecycle() {
 // this test proves that rejection actually propagates all the way through
 // install_loaded_module -> SupervisorError::ModuleRejected instead of
 // panicking or silently installing a garbage module.
+// ── ADR-019 §五 Phase 1 step F: module-layer fork bridge ──────────────────
+//
+// fork_module_domain gives a Running, isolated-domain module's forked
+// child a real CoW-cloned k_vmm domain (a second ModuleRecord, not just a
+// graph node). Verifies: a distinct handle is minted; it lands at
+// Mapped (memory ready, no instance -- fork_module_domain's doc comment
+// explains why: no saved ring3 register context exists anywhere yet, so
+// there's no resume point to make it schedulable from); the supervisor-
+// wide isolated-domain count grows by one; and the bridge is rejected
+// cleanly for a not-yet-Running module and for an unknown handle.
+#[test]
+fn fork_module_domain_clones_a_running_modules_isolated_domain() {
+    let _guard = test_guard();
+    reset_state();
+    bootstrap(0);
+
+    let provider = install_module(PROVIDER).expect("provider install");
+    realize_boot_modules().expect("realize");
+    let before = snapshot().expect("snapshot before fork");
+    assert_eq!(before.isolated_domains, 1);
+
+    let child = gos_supervisor::fork_module_domain(provider).expect("fork_module_domain");
+    assert_ne!(child, provider, "fork must mint a distinct ModuleRecord");
+    assert_eq!(
+        module_lifecycle(child).expect("child lifecycle"),
+        ModuleLifecycle::Mapped,
+        "a forked child's domain is ready but it has no instance/resume point yet"
+    );
+
+    let after = snapshot().expect("snapshot after fork");
+    assert_eq!(
+        after.isolated_domains, 2,
+        "the child's CoW-cloned domain must count as a real isolated domain"
+    );
+
+    // Not Running yet (still Installed, no realize_boot_modules) -> rejected.
+    let consumer = install_module(CONSUMER).expect("install consumer");
+    assert_eq!(
+        gos_supervisor::fork_module_domain(consumer),
+        Err(SupervisorError::InvalidState)
+    );
+
+    // Unknown handle -> rejected, not a panic.
+    assert_eq!(
+        gos_supervisor::fork_module_domain(gos_protocol::ModuleHandle::ZERO),
+        Err(SupervisorError::ModuleNotFound)
+    );
+}
+
+// fork_process's best-effort module-domain bridge: a graph node whose
+// plugin_id happens to equal an installed, Running module's module_id
+// (the same identity convention CycleRule's fault routing relies on)
+// triggers fork_module_domain as a side effect of the ordinary graph-
+// level fork. This is the wiring fork_process_clones_use_and_call_edges_
+// only deliberately doesn't exercise (its parent node uses
+// PROVISIONAL_PLUGIN_ID, so the bridge no-ops for it) -- this test picks
+// a parent that DOES resolve to a real module.
+#[test]
+fn fork_process_bridges_to_a_real_module_domain_when_parent_is_a_real_module() {
+    use gos_cypher_mut::MutationError;
+    use gos_protocol::{EntryPolicy, ExecutorId, NodeSpec, PluginId, RuntimeNodeType, VectorAddress};
+    use gos_supervisor::fork_process;
+
+    let _guard = test_guard();
+    reset_state();
+    bootstrap(0);
+    gos_runtime::reset();
+
+    install_module(PROVIDER).expect("provider install");
+    realize_boot_modules().expect("realize");
+    let before = snapshot().expect("snapshot before fork").isolated_domains;
+
+    // MOD.PROVIDER's ModuleId and this PluginId share the same bytes --
+    // the exact identity convention gos_supervisor::fork_process and
+    // CycleRule's fault routing both already rely on.
+    const PID: PluginId = PluginId::from_ascii("MOD.PROVIDER");
+    const VA: VectorAddress = VectorAddress::new(3, 3, 3, 1);
+    let node_id = gos_protocol::derive_node_id(PID, "fork.parent");
+    let spec = NodeSpec {
+        node_id,
+        local_node_key: "fork.parent",
+        node_type: RuntimeNodeType::Vector,
+        entry_policy: EntryPolicy::Manual,
+        executor_id: ExecutorId::ZERO,
+        state_schema_hash: 0,
+        permissions: &[],
+        exports: &[],
+        vector_ref: None,
+    };
+    gos_runtime::register_node(PID, VA, spec).expect("register real-module-backed node");
+
+    let source = *b"K_HARNESS\0\0\0\0\0\0\0";
+    let child: Result<gos_protocol::NodeId, MutationError> = fork_process(node_id, source);
+    child.expect("fork_process must still succeed at the graph level");
+
+    let after = snapshot().expect("snapshot after fork").isolated_domains;
+    assert_eq!(
+        after,
+        before + 1,
+        "fork_process must trigger the module-domain bridge for a real-module-backed parent"
+    );
+}
+
 #[test]
 fn install_loaded_module_rejects_truncated_elf() {
     let _guard = test_guard();

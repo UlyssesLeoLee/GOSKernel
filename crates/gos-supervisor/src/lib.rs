@@ -93,6 +93,10 @@ pub enum SupervisorError {
     /// ADR-019 §五 Phase 1 step D — `k_vmm::map_module_segments` failed
     /// after a successful layout.
     LoadedModuleMapFailed,
+    /// ADR-019 §五 Phase 1 step F — `k_vmm::fork_cow_range` failed while
+    /// cloning a parent module's domain for a forked child (distinct from
+    /// `DomainCreateFailed`, which is the child's fresh root allocation).
+    ForkCowShareFailed,
 }
 
 /// One row in the `module_page` / `ps` listing.
@@ -474,6 +478,36 @@ fn map_loaded_segments(_domain: &ModuleDomain, image_bytes: &[u8]) -> Result<(),
     } else {
         Err(SupervisorError::DomainCreateFailed)
     }
+}
+
+/// ADR-019 §五 Phase 1 step F — CoW-share `parent`'s image and stack
+/// windows into `child` (both already point at the same virtual
+/// addresses -- `fork_domain` built `child` that way on purpose, since
+/// `k_vmm::fork_cow_range` keys its parent/child page lookups off one
+/// shared `virt_base`). IPC and heap are deliberately not shared here:
+/// IPC endpoints and heap grants are per-instance kernel objects the
+/// child doesn't have yet (it has no instance at all -- see
+/// `fork_module_domain`'s doc comment), not memory content that would
+/// mean anything to copy.
+#[cfg(all(feature = "kernel-vmm", not(any(test, feature = "host-testing"))))]
+fn fork_cow_windows(parent: &ModuleDomain, child: &ModuleDomain) -> Result<(), SupervisorError> {
+    unsafe {
+        k_vmm::fork_cow_range(parent.root_table_phys, child.root_table_phys, parent.image_base, parent.image_len)
+            .map_err(|_| SupervisorError::ForkCowShareFailed)?;
+        k_vmm::fork_cow_range(parent.root_table_phys, child.root_table_phys, parent.stack_base, parent.stack_len)
+            .map_err(|_| SupervisorError::ForkCowShareFailed)?;
+    }
+    Ok(())
+}
+
+#[cfg(any(test, feature = "host-testing"))]
+fn fork_cow_windows(_parent: &ModuleDomain, _child: &ModuleDomain) -> Result<(), SupervisorError> {
+    Ok(())
+}
+
+#[cfg(not(any(feature = "kernel-vmm", test, feature = "host-testing")))]
+fn fork_cow_windows(_parent: &ModuleDomain, _child: &ModuleDomain) -> Result<(), SupervisorError> {
+    Err(SupervisorError::ForkCowShareFailed)
 }
 
 #[cfg(all(feature = "kernel-vmm", not(any(test, feature = "host-testing"))))]
@@ -1341,6 +1375,46 @@ impl Supervisor {
             heap_len: DEFAULT_HEAP_WINDOW,
             isolated: true,
         })
+    }
+
+    /// ADR-019 §五 Phase 1 step F — clone `parent`'s domain for a forked
+    /// child: a fresh page-table root (genuinely distinct `root_table_phys`,
+    /// same as `build_domain` guarantees for every domain) at the SAME
+    /// image/stack virtual addresses as `parent`. Reusing `parent`'s
+    /// addresses isn't a shortcut -- it's required: `fork_cow_range` looks
+    /// up the same `virt_base` against both the parent and child page-table
+    /// roots, exactly like two real Unix processes running the same binary
+    /// at the same conventional VA range while never sharing page tables.
+    /// IPC gets a fresh window (see `fork_cow_windows`'s doc comment);
+    /// `heap_base`/`heap_len` are copied through unchanged but nothing maps
+    /// them here -- same as every other domain, heap pages are mapped
+    /// on-demand by `request_pages`.
+    fn fork_domain(&mut self, parent: &ModuleDomain) -> Result<ModuleDomain, SupervisorError> {
+        let domain_id = DomainId::new(self.next_domain);
+        self.next_domain += 1;
+        let root_table_phys = create_domain_root(
+            parent.image_base,
+            0, // deferred -- fork_cow_windows populates this from parent
+            parent.stack_base,
+            0, // deferred -- fork_cow_windows populates this from parent
+            parent.ipc_base,
+            parent.ipc_len,
+        )?;
+        let child = ModuleDomain {
+            id: domain_id,
+            root_table_phys,
+            image_base: parent.image_base,
+            image_len: parent.image_len,
+            stack_base: parent.stack_base,
+            stack_len: parent.stack_len,
+            ipc_base: parent.ipc_base,
+            ipc_len: parent.ipc_len,
+            heap_base: parent.heap_base,
+            heap_len: parent.heap_len,
+            isolated: true,
+        };
+        fork_cow_windows(parent, &child)?;
+        Ok(child)
     }
 
     fn install_source(&mut self, source: ModuleSource) -> Result<ModuleHandle, SupervisorError> {
@@ -3362,6 +3436,47 @@ pub fn install_module(descriptor: ModuleDescriptor) -> Result<ModuleHandle, Supe
     SUPERVISOR.lock().install_descriptor(descriptor)
 }
 
+/// ADR-019 §五 Phase 1 step F — the module-layer half of `fork_process`.
+/// `parent_module` must be `Running` with an isolated domain; mints a
+/// second `ModuleRecord` for the SAME `ModuleSource` (same image/segments
+/// -- a forked child runs the same program as its parent, exactly like a
+/// real Unix `fork()` before any `exec()`) and gives it a CoW-cloned
+/// domain instead of a fresh ELF-populated one, via `fork_domain`.
+///
+/// This wires up the MEMORY side of fork() only. The returned handle ends
+/// at `ModuleLifecycle::Mapped` (domain built, no instance), not
+/// `Running` -- deliberately: nothing in this codebase yet saves or
+/// restores a suspended instance's ring3 register context (the
+/// RIP/RSP/general-registers snapshot a real fork() needs to know where
+/// the child should resume), so there is no resume point for a scheduler
+/// to dispatch this handle into yet. Making it schedulable is separate,
+/// larger follow-on scope -- see docs/plans/2026-08-13-phase1-first-real-
+/// process-spec.md section F.
+///
+/// Two installed `ModuleRecord`s now share one `module_id` after this
+/// call. `find_module_by_module_id`-style lookups (e.g. `CycleRule`'s
+/// fault routing) resolve to whichever one is found first -- a real,
+/// pre-existing limitation of the 1-module_id-to-1-record assumption
+/// elsewhere in this file, not something this function's scope covers.
+pub fn fork_module_domain(parent_module: ModuleHandle) -> Result<ModuleHandle, SupervisorError> {
+    let mut guard = SUPERVISOR.lock();
+    let parent_slot = guard.find_module_slot(parent_module)?;
+    if guard.modules[parent_slot].state != ModuleLifecycle::Running
+        || !guard.modules[parent_slot].domain.isolated
+    {
+        return Err(SupervisorError::InvalidState);
+    }
+    let source = guard.modules[parent_slot].source;
+    let parent_domain = guard.modules[parent_slot].domain;
+
+    let child_handle = guard.install_source(source)?;
+    let child_domain = guard.fork_domain(&parent_domain)?;
+    let child_slot = guard.find_module_slot(child_handle)?;
+    guard.modules[child_slot].domain = child_domain;
+    guard.modules[child_slot].state = ModuleLifecycle::Mapped;
+    Ok(child_handle)
+}
+
 pub fn realize_boot_modules() -> Result<SupervisorBootReport, SupervisorError> {
     SUPERVISOR.lock().realize_boot_modules()
 }
@@ -4030,6 +4145,28 @@ pub fn fork_process(
             MutationError::DispatcherRejected(MUTATION_GATE_FORK_SOURCE_UNKNOWN),
         )?;
         apply_cypher_mutation(CypherMutation::AddEdge { from: child, to, edge_kind }, source)?;
+    }
+
+    // ADR-019 §五 Phase 1 step F — best-effort module-domain bridge.
+    // `parent`'s graph node only carries a real `ModuleId` when something
+    // separately bound it via `gos_runtime::bind_native_executor`/
+    // `mark_plugin_loaded` (the old plugin-registration path) with the
+    // SAME id bytes as an installed `ModuleDescriptor` -- a plain
+    // `apply_cypher_create_node` node (like every purely-graph test node,
+    // and most nodes in this codebase today) has `plugin_id ==
+    // PROVISIONAL_PLUGIN_ID` and skips this entirely, exactly as before
+    // this step existed. When it IS a real module, failure here (module
+    // not Running, no isolated domain, module table full, ...) must not
+    // fail the fork itself -- the graph-level fork above already
+    // succeeded and is the primary contract `fork_process` promises;
+    // losing the bonus domain clone just means the child stays a
+    // graph-only node, same as it always was.
+    if let Some(plugin_id) = gos_runtime::plugin_id_for_node(parent) {
+        if plugin_id != gos_runtime::PROVISIONAL_PLUGIN_ID {
+            if let Some(parent_module) = module_handle_for_id(ModuleId(plugin_id.0)) {
+                let _ = fork_module_domain(parent_module);
+            }
+        }
     }
 
     Ok(child)
