@@ -3470,11 +3470,26 @@ pub fn fork_module_domain(parent_module: ModuleHandle) -> Result<ModuleHandle, S
     let parent_domain = guard.modules[parent_slot].domain;
 
     let child_handle = guard.install_source(source)?;
-    let child_domain = guard.fork_domain(&parent_domain)?;
-    let child_slot = guard.find_module_slot(child_handle)?;
-    guard.modules[child_slot].domain = child_domain;
-    guard.modules[child_slot].state = ModuleLifecycle::Mapped;
-    Ok(child_handle)
+    // fork_domain can fail (domain-root allocation, k_vmm::fork_cow_range) --
+    // roll the just-installed child ModuleRecord back out rather than leave
+    // a stray Installed-with-no-domain module sitting in the table, matching
+    // bring_up_module's own "no leaked instance/domain/capabilities on
+    // failure" guarantee elsewhere in this file. Not independently
+    // host-testable today: both create_domain_root's and fork_cow_windows's
+    // host-testing stubs always succeed, so this branch only fires against
+    // a real k_vmm allocation failure (genuine OOM) or a future stub change.
+    match guard.fork_domain(&parent_domain) {
+        Ok(child_domain) => {
+            let child_slot = guard.find_module_slot(child_handle)?;
+            guard.modules[child_slot].domain = child_domain;
+            guard.modules[child_slot].state = ModuleLifecycle::Mapped;
+            Ok(child_handle)
+        }
+        Err(err) => {
+            let _ = guard.uninstall_module(child_handle);
+            Err(err)
+        }
+    }
 }
 
 pub fn realize_boot_modules() -> Result<SupervisorBootReport, SupervisorError> {
