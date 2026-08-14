@@ -108,6 +108,24 @@ pub unsafe extern "C" fn gos_trap_normalizer(frame: *mut TrapFrame) {
         let cr2: u64;
         asm!("mov {}, cr2", out(reg) cr2, options(nomem, nostack));
         frame.set_page_fault_addr(cr2);
+
+        // ADR-019 §五 Phase 1 step G — a CoW-shared page (fork_cow_range,
+        // §二) takes a deliberate write fault the first time either side
+        // writes it; resolve_cow_write_fault promotes/copies the frame and
+        // returns Ok(true) once it's safe to just retry the faulting
+        // instruction. CR3 hasn't changed since the fault fired (only the
+        // instruction stream did), so the root that's active right now is
+        // the one that was active when #PF fired.  Every other fault
+        // (i.e. everything today, since nothing sets COW_MARKER yet
+        // outside fork_cow_range) takes resolve_cow_write_fault's fast
+        // `Ok(false)` exit on its very first check (no COW_MARKER on the
+        // faulting PTE) and falls straight through to the unchanged logic
+        // below -- this branch is invisible to every non-CoW fault.
+        let (active_frame, _) = x86_64::registers::control::Cr3::read();
+        let root_phys = active_frame.start_address().as_u64();
+        if let Ok(true) = unsafe { k_vmm::resolve_cow_write_fault(root_phys, cr2) } {
+            return;
+        }
     }
 
     // Find the first free slot; fall back to slot 0 if all are in use.

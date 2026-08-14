@@ -1,6 +1,6 @@
 # Phase 1 Spec — 第一个真实用户态进程端到端跑通
 
-> 状态：提案，待实现 · 日期：2026-08-13 · 配套：[ADR-019](../../doc/03_详细设计/ADR-019-posix-process-graph-native-semantics.md)（§五 1-7 项机制已全部落地并探针验证，本文档是"接入真实调用路径"的实现规格）、[2026-08-11 V3 重定基](2026-08-11-v3-posix-process-line-design.md)
+> 状态：**A-I 全部完成**（H 现场决定不做，记录见该节；其余 8 项均落地并验证) · 日期：2026-08-13 · 配套：[ADR-019](../../doc/03_详细设计/ADR-019-posix-process-graph-native-semantics.md)（§五 1-7 项机制已全部落地并探针验证，本文档是"接入真实调用路径"的实现规格）、[2026-08-11 V3 重定基](2026-08-11-v3-posix-process-line-design.md)
 
 ## 目标
 
@@ -116,9 +116,15 @@ fn map_module(&mut self, handle: ModuleHandle) -> Result<(), SupervisorError> {
 
 `host-tests/gos-supervisor-harness/tests/supervisor.rs` 新增两个测试：`fork_module_domain_clones_a_running_modules_isolated_domain`（直接调用,验证新 handle、`Mapped` 状态、`isolated_domains` 计数 +1、非 Running/未知 handle 干净拒绝）和 `fork_process_bridges_to_a_real_module_domain_when_parent_is_a_real_module`（验证 `fork_process` 的 best-effort 桥接真的触发了）。32/32（原 30 + 新增 2）通过；`gos-shadow-kernel-harness` 19/19、`cargo check --workspace`（真实内核 target）均无回归。
 
-### G. CoW 接入真实 `#PF` 路径
+### G. CoW 接入真实 `#PF` 路径 —— 已完成，隔离 QEMU 验证通过
 
-`k-idt::gos_trap_normalizer`（[k-idt/src/lib.rs:104](../../crates/k-idt/src/lib.rs:104)）在 `frame.vector == 14` 分支最前面新增一次 `k_vmm::resolve_cow_write_fault(current_cr3, cr2)` 尝试；`Ok(true)` 直接 `return`（跳过下面的通用 fault 处理，`iretq` 正常恢复执行）；`Ok(false)` 或 `Err` 原样落回现有逻辑，零行为差异——这个改动对所有非 CoW 缺页完全不可见（`resolve_cow_write_fault` 内部第一步就是查 `COW_MARKER` 位，没设直接 `Ok(false)`）。
+落地和规格原文写的一致：`k-idt::gos_trap_normalizer`（`frame.vector == TrapVector::PageFault as u64` 分支最前面）新增 `x86_64::registers::control::Cr3::read()` 读当前根 + `k_vmm::resolve_cow_write_fault(root_phys, cr2)` 一次尝试；`Ok(true)` 直接 `return`（此时 CR3 没变过，`#PF` 期间的地址一定就是触发那次的根，`iretq` 原样恢复到同一条触发指令重试）；`Ok(false)`/`Err` 原样落回现有逻辑。`k-idt` 新增 `k-vmm` 依赖（此前没有——`k-idt` 原本不知道 `k_vmm` 的存在，检查过没有反向依赖，不循环）。
+
+**验证方式**：新增 `gos-kernel/src/real_cow_fault_probe.rs`，复用 `cow_probe.rs` 的父子域拓扑,但不再手动调用 `resolve_cow_write_fault`——切到子域 CR3 后直接对共享页做一次普通 `write_bytes`,让 CPU 自己抛出真实 `#PF`,走当前活着的 IDT 门。这是 `cow_probe.rs` 自己文档注释里明确留白的下一步（"Deliberately calls `resolve_cow_write_fault` directly instead of triggering a real `#PF`"）。按本会话一贯的纪律,在隔离 QEMU（独立 headless 实例,`-serial file:` 接 COM1,COM2/COM3 走 TCP 占位保持拓扑和 `xtask::run_interactive` 一致）里验证,不碰任何共享/实时会话。
+
+**过程中一个真实发现（不是 k-idt 逻辑的问题）**：第一次跑,探针在"切到子域 CR3"之前就卡死——加了临时诊断打印（`k-idt` 侧一次性引入 `k-serial` 依赖打日志,`real_cow_fault_probe.rs` 里加 `raw_serial_println`）后定位到:连"即将写入"这条最早的诊断都没打出来,说明连子域都没建好。原因是我给这个新探针挑的地址 `0x0000_9000_0000_0000` 违反了 x86-64 规范地址约束——48 位分页下合法地址要求 bit 63:47 全 0 或全 1,`0x9` 这个最高 nibble 的最高位正好是 bit 47,设了它但 bit 48-63 仍是 0,不满足这个约束,第一次真正解引用就该 `#GP`（很可能在 `x86_64::VirtAddr::new` 内部触发,不是 `k_vmm`/`k-idt` 的锅）。所有既有探针占用的 PML4 高位 nibble 都在 `0x0`-`0x7`（`cow_probe`=0x4,`ring3_probe`/`loader_probe` 的 CODE_VADDR=0x6,`loader_probe` 的 DOMAIN_BASE=0x7,`ring3_indirect_probe`=0x3,`ring3_multidomain_probe`=0x5）——换成 `0x2`（未占用,同样在合法区间）后探针立刻正常跑通。这是我自己新探针的 bug,不是被验证代码的 bug,但值得记一笔：挑新 PML4 slot 时"nibble 必须落在 0x0-0x7"这个约束不是显然的,以后新增探针复用这份检查清单。
+
+**结果**：修好地址后,隔离 QEMU 里全部 6 个既有启动探针 + 新探针共 7 个全部 PASS（`ring3 syscall trampoline` / `isolated-domain loader` / `fork-a copy-on-write`（直调版) / **`fork-a real #PF copy-on-write`（新,真实硬件 #PF 路径)** / `ring3 multi-domain` / `ring3 indirect-entry` / `real process install-and-run`),内核正常进入 steady-state 并稳定跑满 60+ 帧渲染循环无异常。诊断打印和临时 `k-serial` 依赖已移除,最终 diff 只保留真正的 fix（`k-idt` 的 `#PF` 分支 + 新探针文件,探针本身的诊断打印也已清理为和其它探针一致的"只在最后报 PASS/FAIL"风格)。
 
 ### H. CLOEXEC 属性字段 —— 尝试后撤回，维持原判
 

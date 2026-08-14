@@ -9,6 +9,7 @@ mod fbtest;
 mod kfont;
 mod loader_probe;
 mod mtrr;
+mod real_cow_fault_probe;
 mod real_process_probe;
 mod ring3;
 mod ring3_indirect_probe;
@@ -226,6 +227,20 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
             "fork-a copy-on-write probe: FAIL (wrong content)"),
         Err(reason) => log!(LogLevel::Info, *b"BOOT\0\0\0\0\0\0\0\0\0\0\0\0",
             "fork-a copy-on-write probe: FAIL ({})", reason),
+    }
+
+    // Boot-time self-test (ADR-019 §五 Phase 1 step G): the same CoW
+    // mechanism cow_probe just proved in isolation, this time resolved
+    // through a REAL hardware #PF hitting k-idt's live trap gate instead
+    // of a direct resolve_cow_write_fault call -- the actual wiring a
+    // forked process's first write to inherited memory will go through.
+    match unsafe { real_cow_fault_probe::run() } {
+        Ok(true) => log!(LogLevel::Info, *b"BOOT\0\0\0\0\0\0\0\0\0\0\0\0",
+            "fork-a real #PF copy-on-write probe: PASS"),
+        Ok(false) => log!(LogLevel::Info, *b"BOOT\0\0\0\0\0\0\0\0\0\0\0\0",
+            "fork-a real #PF copy-on-write probe: FAIL (parent view corrupted)"),
+        Err(reason) => log!(LogLevel::Info, *b"BOOT\0\0\0\0\0\0\0\0\0\0\0\0",
+            "fork-a real #PF copy-on-write probe: FAIL ({})", reason),
     }
 
     // Diagnostic follow-up (ADR-019 §五-5's reverted attempt): isolate

@@ -4,10 +4,10 @@
 |---|---|
 | 文档编号 | GOS-DOC-03-05 |
 | 所属阶段 | 03・详细设计（ADR） |
-| 版本 / 状态 | v2.0 / **提案（部分已落地——第一个真实用户态进程已端到端跑通；§二/§三选向已闭环；§五第 1-5 项全落地含 `Privilege::User` 门禁本身；第 6 项图层/内存 CoW 机制均已落地但两半未桥接；§四信号已落地；仍待做：`fork` 两半桥接、CoW 接入真实 `#PF`、`gpm` 真实安装路径）** |
-| 作成 / 审核 / 批准 | GOS 核心团队 / 待全员评审 / §五-1~4 均已落地，§二/§三均已选向，exec/fork/信号本体待实现 |
+| 版本 / 状态 | v2.1 / **提案（Phase 1 spec 的 A-I 全部完成——第一个真实用户态进程端到端跑通；`fork` 图层/内存 CoW 已桥接（子节点域已建，调度化留给后续）；CoW 已接入真实 `#PF` 并隔离 QEMU 验证；§四信号已落地；CLOEXEC 字段现场决定不做；仍待做：`fork` 子节点可调度化（需要挂起寄存器现场基础设施）、`gpm` 真实安装路径）** |
+| 作成 / 审核 / 批准 | GOS 核心团队 / 待全员评审 / §五-1~6 + §四均已落地，§二/§三均已选向，仅剩 `fork` 可调度化与 `gpm` 真实安装待实现 |
 | 基线日期 | 2026-08-05 |
-| 最终更新 | 2026-08-12（记录 §五 第 4 项：loader 复用到隔离域的核心机制落地，QEMU 实测通过） |
+| 最终更新 | 2026-08-13（Phase 1 spec A-I 全部收尾：fork↔域桥接、CoW 接入真实 `#PF`、CLOEXEC 现场决定不做、故障注入 harness） |
 
 **变更履历**
 
@@ -24,8 +24,9 @@
 | v1.8 | 2026-08-13 | 记录 §二 fork-a 内存 CoW 机制落地：`k_vmm::{fork_cow_range, resolve_cow_write_fault}`，独立 QEMU 探针（`cow_probe.rs`）实测 PASS（commit `b411739`）。与已落地的图层（`fork_process`，commit `bf2c7ea`）仍是两个分开验证、尚未接到一起的能力——真正的桥接（`fork_process` 拿到真实域根）留给下一次 | GOS 核心团队 |
 | v1.9 | 2026-08-13 | 记录第 5 项挂死 bug 已解决：单变量隔离实验（`ring3_multidomain_probe.rs`）排除 domain 多重性，把怀疑收窄到 asm 跨 crate 复制本身；解法是彻底不复制——`gos_supervisor::{register_ring3_entry, ring3_enter_domain}` 通过启动时注册的函数指针调用 `gos-kernel` 自己未改动的 `enter_ring3`，新增 `SyscallNo::ModuleReturn`（`0x08`）复用 `return_to_kernel` 完成回跳。端到端 QEMU 实测 PASS（`ring3_indirect_probe.rs`）。`Privilege::User` 门禁仍未打开，真实安装路径仍不可达——这是故意的，同一节的一贯纪律（commit `46e290e`） | GOS 核心团队 |
 | v2.0 | 2026-08-13 | Phase 1（[spec](../../docs/plans/2026-08-13-phase1-first-real-process-spec.md)）收尾：第一个真实用户态进程端到端跑通。`Privilege::User` 门禁打开（只拒绝 `Native+User`）、`install_loaded_module`/`map_module` 的 `Loaded` 分支接好、`real_process_probe.rs` 走真实 `install_loaded_module`+`bring_up_module` 生命周期验证。过程中发现并修复一个真实的、与第 5 项挂死无关的新 bug：`build_domain` 的 `stack_base` 偏移量算法从未对 `image_len` 做页对齐，真实模块的非页对齐段大小首次触发。QEMU 实测 6/6 探针 PASS，含端到端安装-运行探针（commit `aa3d209`，及 Phase 1 步骤 A-E 各自提交） | GOS 核心团队 |
+| v2.1 | 2026-08-13 | Phase 1 剩余四项（F/G/H/I）全部收尾。**F**：`fork_process` 桥接到真实 `k_vmm` 域——新增 `Supervisor::fork_domain`/`fork_module_domain`，父模块 `Running` 时 CoW 克隆一个第二 `ModuleRecord`；子节点落 `Mapped` 不落 `Running`（诚实记录：还没有挂起 ring3 寄存器现场的基础设施，无处可调度进去，commit `dd6d0a9`）。**G**：CoW 接入 `k-idt` 真实 `#PF`（`gos_trap_normalizer` 新增 `resolve_cow_write_fault` 分支）——新增 `real_cow_fault_probe.rs` 让 CPU 自己抛真实缺页而非直调，隔离 QEMU 验证过程中发现并修复了探针自己的一个规范地址違反（不是被验证代码的 bug），修复后 7/7 探针 PASS 且 60+ 帧稳态无异常。**H**：`EdgeSpec.cloexec` 字段——真去加才发现全仓库 209 处构造点（不是 ADR 原估的 15），117 处是独立的 `graph_topoN` 测试夹具，已撤回，维持"和 `exec` 消费逻辑一起做"的原判。**I**：故障注入 harness——`install_loaded_module` 的坏 ELF/坏 magic 两个新测试；坏签名一类发现规格写之前就有覆盖；越权 syscall 一类记录为范围外（`rust_syscall_handler` 活在无 `[lib]` target 的 `gos-kernel` 二进制 crate 里，host-test 够不到）。至此 Phase 1 spec 的 A-I 全部有结论（H 是"决定不做"而非"做了"） | GOS 核心团队 |
 
-> 状态：**§五第 1-5 项均已落地并端到端跑通——`Privilege::User` 门禁已打开，第一个真实用户态进程（运行时解析的 ELF，走 `install_loaded_module`+`bring_up_module` 真实生命周期，隔离域 ring3 执行）2026-08-13 实测 PASS，见 [Phase 1 spec](../../docs/plans/2026-08-13-phase1-first-real-process-spec.md)；第 6 项（`fork`）图层（`fork_process`）与内存 CoW 机制（`k_vmm::fork_cow_range`/`resolve_cow_write_fault`）均已落地（均 2026-08-13），但两半尚未接到一起，CoW 也还没接入 `k-idt` 真实的 `#PF` 路径；§四（信号）已落地（2026-08-13，`sigaction`/`sigprocmask`）；§二（fork-a）与§三（CLOEXEC 新增属性字段）均已选向** · 提案日期：2026-08-05 · 配套：[ADR-014](./ADR-014-process-as-subgraph-compat-strategy.md)（§二进程=子图映射已落地；§六记录选向 B，本 ADR 是 B 自己要求的"各自独立 ADR"里第一个动笔的）、[ADR-018](./ADR-018-bootloader-uefi-migration.md)（真实 ELF header 解析证实内核当前加载在低半区 `0x200000`，是本 ADR §一发现的关键阻塞项的直接证据）
+> 状态：**Phase 1 spec 的 A-I 全部完成**（[spec](../../docs/plans/2026-08-13-phase1-first-real-process-spec.md)）：第一个真实用户态进程端到端跑通（`Privilege::User` 门禁打开，`install_loaded_module`+`bring_up_module` 真实生命周期，隔离域 ring3 执行）；`fork` 图层与内存 CoW 两半已桥接（`fork_module_domain`，子节点域已真实 CoW 克隆，但落 `Mapped` 未落 `Running`——可调度化是独立、更大的后续工作，需要挂起寄存器现场的保存/恢复机制，目前全仓库都还没有）；CoW 已接入 `k-idt` 真实 `#PF` 路径并通过隔离 QEMU 硬件级验证；§四（信号）已落地；CLOEXEC 字段现场决定不做（209 文件代价，维持原判）；故障注入 harness 完成两类，第三类（越权 syscall）记录为范围外。均 2026-08-13 · 提案日期：2026-08-05 · 配套：[ADR-014](./ADR-014-process-as-subgraph-compat-strategy.md)（§二进程=子图映射已落地；§六记录选向 B，本 ADR 是 B 自己要求的"各自独立 ADR"里第一个动笔的）、[ADR-018](./ADR-018-bootloader-uefi-migration.md)（真实 ELF header 解析证实内核当前加载在低半区 `0x200000`，是本 ADR §一发现的关键阻塞项的直接证据）
 >
 > 口径：用户在选定 ADR-014 选项 B 时明确追加约束（原话）："并且要做成适合图论构造的形式"——本 ADR 的方法论因此倒过来：先问"这件事在'一切皆图重写'模型里最自然的图操作是什么"，再检验它是否满足 POSIX 语义期望，不允许"POSIX 语义 + 图数据库外壳"这种退化写法。
 
