@@ -1,0 +1,9 @@
+[package]
+name = "gos-edit-harness"
+version = "0.1.0"
+edition = "2021"
+
+[workspace]
+
+[dependencies]
+gos-edit = { path = "../../crates/gos-edit" }

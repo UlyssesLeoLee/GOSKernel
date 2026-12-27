@@ -41,10 +41,11 @@ k-virtio-gpu = { path = "../k-virtio-gpu" }
 k-mouse = { path = "../k-mouse" }
 k-chat = { path = "../k-chat" }
 k-nim  = { path = "../k-nim" }
+gos-desk = { path = "../gos-desk" }
+k-desk = { path = "../k-desk" }
 k-fat32 = { path = "../k-fat32" }
 k-fb = { path = "../k-fb" }
 k-assets = { path = "../k-assets" }
-libm = "0.2"
 spin = "0.9"
 # Already a dep (declared above) but kept for grep visibility — the
 # I.3.11 hit-test reads `MOUSE_X` / `MOUSE_Y` / `MOUSE_BUTTONS`

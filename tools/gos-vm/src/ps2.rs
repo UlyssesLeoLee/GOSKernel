@@ -1,9 +1,8 @@
-//! i8042 controller with a keyboard (scancode set 1) and a 3-byte PS/2 mouse.
+//! i8042 controller with a keyboard (scancode set 1) and a PS/2 wheel mouse.
 //!
 //! One output buffer is shared by both devices, as on real hardware: a new
 //! byte, and its interrupt, only appears after the guest reads the last one.
-//! GOS currently reads at most one byte per rendered frame, so mouse motion is
-//! accumulated here and turned into a packet only when the queue is empty.
+//! Mouse motion is accumulated here and turned into a packet only when the queue is empty.
 //! That bounds pointer lag to one packet however slowly the guest drains.
 
 use std::collections::VecDeque;
@@ -58,11 +57,15 @@ pub struct Ps2 {
     keys: VecDeque<u8>,
     packet: VecDeque<u8>,
     /// Commands that take a parameter byte swallow it here.
-    mouse_param: bool,
+    mouse_param: Option<u8>,
+    /// Last three sample rates: 200, 100, 80 is how a driver asks for the wheel.
+    rates: [u8; 3],
+    wheel_mode: bool,
     kbd_param: bool,
     streaming: bool,
     dx: i32,
     dy: i32,
+    wheel: i32,
     buttons: u8,
     /// Button states not yet reported, so a fast click is never lost.
     button_changes: VecDeque<u8>,
@@ -79,11 +82,14 @@ impl Ps2 {
             replies: VecDeque::new(),
             keys: VecDeque::new(),
             packet: VecDeque::new(),
-            mouse_param: false,
+            mouse_param: None,
+            rates: [0; 3],
+            wheel_mode: false,
             kbd_param: false,
             streaming: false,
             dx: 0,
             dy: 0,
+            wheel: 0,
             buttons: 0,
             button_changes: VecDeque::new(),
         }
@@ -103,6 +109,14 @@ impl Ps2 {
         if self.streaming {
             self.dx = self.dx.saturating_add(dx);
             self.dy = self.dy.saturating_add(dy);
+            self.refill(pic);
+        }
+    }
+
+    /// Notches, positive = away from the user.
+    pub fn mouse_wheel(&mut self, notches: i32, pic: &mut Pic) {
+        if self.streaming && self.wheel_mode {
+            self.wheel = self.wheel.saturating_add(notches);
             self.refill(pic);
         }
     }
@@ -166,7 +180,11 @@ impl Ps2 {
     fn mouse_command(&mut self, val: u8) {
         let mut reply = |b| self.replies.push_back((Source::Mouse, b));
         reply(0xFA);
-        if std::mem::take(&mut self.mouse_param) {
+        if let Some(command) = self.mouse_param.take() {
+            if command == 0xF3 {
+                self.rates = [self.rates[1], self.rates[2], val];
+                self.wheel_mode |= self.rates == [200, 100, 80];
+            }
             return;
         }
         match val {
@@ -176,9 +194,10 @@ impl Ps2 {
                 reply(0xAA);
                 reply(0x00);
                 self.streaming = false;
+                self.wheel_mode = false;
             }
-            0xF2 => reply(0x00), // plain 3-byte mouse
-            0xE8 | 0xF3 => self.mouse_param = true,
+            0xF2 => reply(if self.wheel_mode { 3 } else { 0 }),
+            0xE8 | 0xF3 => self.mouse_param = Some(val),
             _ => {}
         }
     }
@@ -196,7 +215,7 @@ impl Ps2 {
     }
 
     fn build_packet(&mut self) {
-        if self.dx == 0 && self.dy == 0 && self.button_changes.is_empty() {
+        if self.dx == 0 && self.dy == 0 && self.wheel == 0 && self.button_changes.is_empty() {
             return;
         }
         if let Some(b) = self.button_changes.pop_front() {
@@ -214,6 +233,11 @@ impl Ps2 {
             head |= 0x20;
         }
         self.packet.extend([head, dx as u8, dy as u8]);
+        if self.wheel_mode {
+            let notches = self.wheel.clamp(-7, 7);
+            self.wheel -= notches;
+            self.packet.push_back(-notches as u8); // positive is towards the user
+        }
     }
 
     fn next_byte(&mut self) -> Option<(Source, u8)> {
@@ -265,10 +289,13 @@ mod tests {
         let status = read(&mut k, &mut p) | 0x02;
         k.write(0x64, 0x60, &mut p);
         k.write(0x60, status, &mut p);
-        for cmd in [0xF6, 0xF4] {
+        for cmd in [0xF6, 0xF3, 200, 0xF3, 100, 0xF3, 80, 0xF2, 0xF3, 100, 0xF4] {
             k.write(0x64, 0xD4, &mut p);
             k.write(0x60, cmd, &mut p);
             assert_eq!(read(&mut k, &mut p), 0xFA);
+            if cmd == 0xF2 {
+                assert_eq!(read(&mut k, &mut p), 3, "has a wheel");
+            }
         }
         (k, p)
     }
@@ -306,9 +333,19 @@ mod tests {
             k.mouse_move(1, -1, &mut p);
         }
         let got: Vec<_> = std::iter::from_fn(|| service(&mut k, &mut p)).collect();
-        assert_eq!(got.len(), 6, "first event plus one merged packet");
+        assert_eq!(got.len(), 8, "first event plus one merged packet");
         assert!(got.iter().all(|&(v, _)| v == 44));
-        assert_eq!([got[3].1, got[4].1, got[5].1], [0x28, 99, (-99i8) as u8]);
+        assert_eq!([got[4].1, got[5].1, got[6].1, got[7].1], [0x28, 99, (-99i8) as u8, 0]);
+    }
+
+    #[test]
+    fn wheel_notches_arrive_in_the_fourth_byte() {
+        let (mut k, mut p) = booted();
+        k.mouse_wheel(9, &mut p);
+        k.mouse_wheel(-1, &mut p);
+        let bytes: Vec<u8> =
+            std::iter::from_fn(|| service(&mut k, &mut p)).map(|(_, b)| b).collect();
+        assert_eq!(bytes, [8, 0, 0, (-7i8) as u8, 8, 0, 0, (-1i8) as u8]);
     }
 
     #[test]
@@ -318,11 +355,11 @@ mod tests {
         let bytes: Vec<u8> =
             std::iter::from_fn(|| service(&mut k, &mut p)).map(|(_, b)| b).collect();
         let total: i32 = bytes
-            .chunks(3)
+            .chunks(4)
             .map(|c| c[1] as i32 - if c[0] & 0x10 != 0 { 256 } else { 0 })
             .sum();
         assert_eq!(total, -600);
-        assert!(bytes.chunks(3).all(|c| c[0] & 0x08 != 0));
+        assert!(bytes.chunks(4).all(|c| c[0] & 0x08 != 0));
     }
 
     #[test]
@@ -333,7 +370,7 @@ mod tests {
         k.key(&[0x1E], &mut p);
         let got: Vec<_> = std::iter::from_fn(|| service(&mut k, &mut p)).collect();
         let expect =
-            [(44, 0x09), (44, 0), (44, 0), (33, 0x1E), (44, 0x08), (44, 0), (44, 0)];
+            [(44, 0x09), (44, 0), (44, 0), (44, 0), (33, 0x1E), (44, 0x08), (44, 0), (44, 0), (44, 0)];
         assert_eq!(got, expect);
     }
 

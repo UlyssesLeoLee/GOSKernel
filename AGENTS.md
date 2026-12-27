@@ -56,6 +56,11 @@ Constraints from those docs that are easy to violate by accident:
   --features analytics` adds it and its shell commands), on in host harnesses. Kernel
   crates must depend on `gos-runtime` with `default-features = false`; `gos-kernel`
   has a compile-time assert. The `graph_topo_indicesN` family is frozen: add no more.
+- `crates/gos-desk`, `gos-files`, `gos-edit`, `gos-ime` — the desktop, file graph, text
+  editor and input method as runtime-free `no_std` libraries, tested in `host-tests/`.
+  `crates/k-desk` connects them to the graph (ADR-021): `service()` may lock the
+  runtime, `frame()` must not. Files are nodes of the `gos-files` graph, not runtime
+  nodes, because the runtime holds only 128.
 - `crates/k-*` — kernel-tier drivers/services: gdt/idt/pic/pit/ps2/vga/
   serial/cpuid/net/mouse/heap/pmm/vmm, plus shell/chat/ime/cypher/ai/
   vk-host/cuda-host/nim/fat32/panic/core. `k-pit`, `k-ps2`, `k-idt`,
@@ -117,6 +122,9 @@ many interrupts. Therefore:
   lock there can deadlock against the code it interrupted.
 - A device that must be read per interrupt (e.g. port `0x60`) is read in its top half
   into a lock-free ring (`gos_hal::i8042`); `on_event` drains the ring.
+- Key presses for the desktop go through one ring, in order; `k_desk` decides where each
+  goes only after the previous one took effect. A second path would let keys overtake
+  each other whenever a frame is slow.
 - A node that counts interrupts uses `take_irq_count`, never its number of dispatches.
 
 ## 4. Empirical verification (QEMU + serial)

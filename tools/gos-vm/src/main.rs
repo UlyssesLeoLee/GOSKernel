@@ -1,9 +1,13 @@
 //! gos-vm: boots GOS directly on the hypervisor API built into the host OS.
-//! No QEMU, no firmware image, no disk image.
+//! No QEMU, no firmware image, no terminal window.
 
 // Without a window nothing produces input, but the devices still model it.
 #![cfg_attr(not(feature = "gui"), allow(dead_code))]
 
+// Started from Explorer, only the GOS window opens.
+#![cfg_attr(all(windows, feature = "gui"), windows_subsystem = "windows")]
+
+mod disk;
 #[cfg(feature = "gui")]
 mod gui;
 mod hv;
@@ -13,6 +17,7 @@ mod memory;
 mod pic;
 mod pit;
 mod ps2;
+mod rtc;
 mod uart;
 mod video;
 mod vm;
@@ -26,6 +31,7 @@ use std::time::{Duration, Instant};
 
 use machine::Machine;
 use uart::Uart;
+use vm::End;
 
 const USAGE: &str = "\
 gos-vm - run GOS on the hypervisor built into this operating system
@@ -37,11 +43,18 @@ usage: gos-vm [options]
   --memory MIB       guest memory (default 256)
   --com2 ADDR        serve COM2 (k-chat) on a TCP address, e.g. 127.0.0.1:14444
   --com3 ADDR        serve COM3 (k-vk-host), e.g. 127.0.0.1:14445
-  --headless         no window; COM1 still goes to standard output
+  --disk FILE        disk to keep files on; created if missing (default: the
+                     user's GOS folder, see below; none with --headless)
+  --no-disk          keep files in memory only
+  --headless         no window
   --until TEXT       headless: succeed once COM1 prints TEXT
   --timeout SECONDS  headless: fail if still running after this long
   --type TEXT        headless: type TEXT, all at once, after the first frame
   --screenshot FILE  headless: save the screen as PPM when --until matches
+
+GOS folder: %LOCALAPPDATA%\\GOS on Windows, ~/Library/Application Support/GOS on
+macOS, ~/.local/share/gos elsewhere. It holds disk.img and, for windowed runs,
+the last boot log. The kernel's COM1 output also goes to standard output.
 ";
 
 /// Set GOS_KERNEL_ELF when building to get a single self-contained executable.
@@ -52,6 +65,8 @@ struct Options {
     memory_mib: usize,
     com2: Option<SocketAddr>,
     com3: Option<SocketAddr>,
+    disk: Option<PathBuf>,
+    no_disk: bool,
     headless: bool,
     until: Option<String>,
     timeout: Option<Duration>,
@@ -65,6 +80,8 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Option<Options>, String> 
         memory_mib: 256,
         com2: None,
         com3: None,
+        disk: None,
+        no_disk: false,
         headless: cfg!(not(feature = "gui")),
         until: None,
         timeout: None,
@@ -82,6 +99,8 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Option<Options>, String> 
             "--memory" => o.memory_mib = number(&arg, value()?)?,
             "--com2" => o.com2 = Some(number(&arg, value()?)?),
             "--com3" => o.com3 = Some(number(&arg, value()?)?),
+            "--disk" => o.disk = Some(value()?.into()),
+            "--no-disk" => o.no_disk = true,
             "--headless" => o.headless = true,
             "--until" => o.until = Some(value()?),
             "--timeout" => o.timeout = Some(Duration::from_secs(number(&arg, value()?)?)),
@@ -105,6 +124,9 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Option<Options>, String> 
     if let Some(c) = o.type_text.iter().flat_map(|t| t.chars()).find(|&c| ps2::make_code(c).is_none()) {
         return Err(format!("--type: only a-z, 0-9 and space are supported, not {c:?}"));
     }
+    if o.disk.is_some() && o.no_disk {
+        return Err("--disk and --no-disk exclude each other".into());
+    }
     if o.screenshot.is_some() && o.until.is_none() {
         return Err("--screenshot needs --until".into());
     }
@@ -127,6 +149,25 @@ fn kernel_image(path: Option<&Path>) -> Result<Vec<u8>, String> {
              cargo build -p gos-kernel --release\n\nor pass --kernel FILE."
             .into()),
     }
+}
+
+/// Where this user's GOS keeps its files.
+fn home() -> Option<PathBuf> {
+    let var = |name| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    if cfg!(windows) {
+        var("LOCALAPPDATA").map(|p| p.join("GOS"))
+    } else if cfg!(target_os = "macos") {
+        var("HOME").map(|p| p.join("Library/Application Support/GOS"))
+    } else {
+        var("XDG_DATA_HOME").or_else(|| var("HOME").map(|p| p.join(".local/share"))).map(|p| p.join("gos"))
+    }
+}
+
+fn open_disk(o: &Options) -> Result<disk::Ata, String> {
+    let default = || home().filter(|_| !o.headless).map(|p| p.join("disk.img"));
+    let path = if o.no_disk { None } else { o.disk.clone().or_else(default) };
+    let file = path.map(|p| disk::open(&p)).transpose()?;
+    disk::Ata::new(file).map_err(|e| format!("cannot read the disk: {e}"))
 }
 
 /// Printed by the kernel once its first frame is on screen.
@@ -154,17 +195,23 @@ impl Matcher {
 enum Outcome {
     FirstFrame,
     Matched,
-    Stopped(String),
+    Stopped(End),
 }
 
-fn run(o: Options) -> Result<(), String> {
+fn run(o: Options) -> Result<End, String> {
     let kernel = kernel_image(o.kernel.as_deref())?;
+    let disk = open_disk(&o)?;
     let (outcome, done) = mpsc::channel();
 
     let matched = outcome.clone();
     let mut until = o.until.as_deref().map(Matcher::new);
     let mut first_frame = o.type_text.as_ref().map(|_| Matcher::new(FIRST_FRAME));
+    // Without a terminal the log file is the only place to look.
+    let mut log = home().filter(|_| !o.headless).and_then(|p| std::fs::File::create(p.join("boot.log")).ok());
     let com1 = Uart::with_sink(move |bytes| {
+        if let Some(log) = &mut log {
+            let _ = log.write_all(bytes);
+        }
         let mut out = std::io::stdout().lock();
         let _ = out.write_all(bytes);
         let _ = out.flush();
@@ -180,14 +227,14 @@ fn run(o: Options) -> Result<(), String> {
         Some(a) => Uart::tcp(a).map_err(|e| format!("cannot listen on {a}: {e}")),
         None => Ok(Uart::default()),
     };
-    let machine = Machine::new(com1, port(o.com2)?, port(o.com3)?);
+    let machine = Machine::new(com1, port(o.com2)?, port(o.com3)?, disk);
     let memory = o.memory_mib << 20;
 
     #[cfg(feature = "gui")]
     if !o.headless {
         let events = gui::event_loop()?;
         let vm = vm::start(&kernel, memory, machine, gui::stopper(&events))?;
-        return gui::run(events, vm).map_err(|e| format!("GOS stopped: {e}"));
+        return gui::run(events, vm);
     }
 
     let vm = vm::start(&kernel, memory, machine, move |reason| {
@@ -213,10 +260,12 @@ fn run(o: Options) -> Result<(), String> {
     match result {
         Outcome::FirstFrame => unreachable!("reported once"),
         Outcome::Matched => match &o.screenshot {
-            Some(path) => screenshot(&vm, path),
-            None => Ok(()),
+            Some(path) => screenshot(&vm, path).map(|()| End::PowerOff),
+            None => Ok(End::PowerOff),
         },
-        Outcome::Stopped(reason) => Err(format!("GOS stopped: {reason}")),
+        Outcome::Stopped(End::Failed(reason)) => Ok(End::Failed(reason)),
+        Outcome::Stopped(_) if o.until.is_some() => Err("GOS shut down before --until matched".into()),
+        Outcome::Stopped(end) => Ok(end),
     }
 }
 
@@ -228,8 +277,7 @@ fn screenshot(vm: &vm::Vm, path: &Path) -> Result<(), String> {
     std::fs::write(path, ppm).map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
-/// Started from Explorer, the console vanishes with the process, so windowed
-/// runs also report errors in a dialog.
+/// Windowed runs have no console to print errors to.
 #[cfg(all(windows, feature = "gui"))]
 fn error_dialog(message: &str) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
@@ -241,7 +289,25 @@ fn error_dialog(message: &str) {
     }
 }
 
+/// Print to the terminal this was started from, if there was one.
+#[cfg(all(windows, feature = "gui"))]
+fn join_console() {
+    use windows_sys::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
+    // SAFETY: no preconditions; it fails harmlessly without a parent console.
+    unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+}
+
+/// Start over in a new process.  It waits for this one to release the disk.
+fn restart() -> Result<(), String> {
+    std::env::current_exe()
+        .and_then(|exe| std::process::Command::new(exe).args(std::env::args_os().skip(1)).spawn())
+        .map(drop)
+        .map_err(|e| format!("cannot restart: {e}"))
+}
+
 fn main() -> ExitCode {
+    #[cfg(all(windows, feature = "gui"))]
+    join_console();
     let options = match parse(std::env::args().skip(1)) {
         Ok(Some(o)) => o,
         Ok(None) => {
@@ -255,7 +321,12 @@ fn main() -> ExitCode {
     };
     #[cfg(all(windows, feature = "gui"))]
     let windowed = !options.headless;
-    match run(options) {
+    let result = run(options).and_then(|end| match end {
+        End::PowerOff => Ok(()),
+        End::Reboot => restart(),
+        End::Failed(reason) => Err(format!("GOS stopped: {reason}")),
+    });
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("gos-vm: {e}");
@@ -289,7 +360,7 @@ mod tests {
         let o = args("--headless --until ready --timeout 5 --com3 127.0.0.1:14445").unwrap().unwrap();
         assert_eq!(o.timeout, Some(Duration::from_secs(5)));
         assert_eq!(o.com3.unwrap().port(), 14445);
-        for bad in ["--memory 8", "--memory x", "--kernel", "--bogus", "--headless --screenshot a", "--headless --type é"] {
+        for bad in ["--memory 8", "--memory x", "--kernel", "--bogus", "--headless --screenshot a", "--headless --type é", "--disk a --no-disk"] {
             assert!(args(bad).is_err(), "{bad}");
         }
         assert!(args("--help").unwrap().is_none());

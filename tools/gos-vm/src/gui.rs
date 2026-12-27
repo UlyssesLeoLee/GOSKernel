@@ -7,34 +7,34 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use winit::dpi::LogicalSize;
-use winit::event::{DeviceEvent, ElementState, Event, MouseButton, StartCause, WindowEvent};
+use winit::event::{DeviceEvent, ElementState, Event, MouseButton, MouseScrollDelta, StartCause, WindowEvent};
 use winit::event_loop::{ControlFlow, EventLoop, EventLoopBuilder, EventLoopProxy};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, Window, WindowBuilder};
 
-use crate::vm::Vm;
+use crate::vm::{End, Vm};
 
 const REFRESH: Duration = Duration::from_millis(16);
-/// The kernel multiplies mouse deltas by 3 itself (fbtest MOUSE_SENSITIVITY).
+/// The kernel doubles mouse deltas itself (k-desk MOUSE_SENSITIVITY).
 const MOUSE_SCALE: f64 = 0.5;
 
 const TITLE: &str = "GOS - click to capture the mouse";
 const TITLE_CAPTURED: &str = "GOS - press Right Ctrl to release the mouse";
 
 /// Sent when the guest can no longer run.
-pub struct GuestStopped(pub String);
+pub struct GuestStopped(pub End);
 
 pub fn event_loop() -> Result<EventLoop<GuestStopped>, String> {
     EventLoopBuilder::with_user_event().build().map_err(|e| format!("cannot open a window: {e}"))
 }
 
-pub fn stopper(events: &EventLoop<GuestStopped>) -> impl FnOnce(String) + Send + 'static {
+pub fn stopper(events: &EventLoop<GuestStopped>) -> impl FnOnce(End) + Send + 'static {
     let proxy: EventLoopProxy<GuestStopped> = events.create_proxy();
     move |reason| drop(proxy.send_event(GuestStopped(reason)))
 }
 
-/// Returns when the window closes, or with an error when the guest stops.
-pub fn run(events: EventLoop<GuestStopped>, vm: Arc<Vm>) -> Result<(), String> {
+/// Returns when the window closes or the guest ends.
+pub fn run(events: EventLoop<GuestStopped>, vm: Arc<Vm>) -> Result<End, String> {
     let window = WindowBuilder::new()
         .with_title(TITLE)
         .with_inner_size(LogicalSize::new(1280, 720))
@@ -47,7 +47,7 @@ pub fn run(events: EventLoop<GuestStopped>, vm: Arc<Vm>) -> Result<(), String> {
 
     let mut input = Input::new(&vm, &window);
     let mut frame = Vec::new();
-    let mut result = Ok(());
+    let mut result = Ok(End::PowerOff);
 
     events
         .run(|event, target| match event {
@@ -55,8 +55,8 @@ pub fn run(events: EventLoop<GuestStopped>, vm: Arc<Vm>) -> Result<(), String> {
                 window.request_redraw();
                 target.set_control_flow(ControlFlow::WaitUntil(Instant::now() + REFRESH));
             }
-            Event::UserEvent(GuestStopped(reason)) => {
-                result = Err(reason);
+            Event::UserEvent(GuestStopped(end)) => {
+                result = Ok(end);
                 target.exit();
             }
             Event::DeviceEvent { event: DeviceEvent::MouseMotion { delta }, .. } => {
@@ -73,6 +73,7 @@ pub fn run(events: EventLoop<GuestStopped>, vm: Arc<Vm>) -> Result<(), String> {
                 WindowEvent::MouseInput { state, button, .. } => {
                     input.button(button, state == ElementState::Pressed)
                 }
+                WindowEvent::MouseWheel { delta, .. } => input.wheel(delta),
                 WindowEvent::RedrawRequested => {
                     if let Err(e) = draw(&vm, &window, &mut surface, &mut frame) {
                         result = Err(e);
@@ -133,6 +134,7 @@ struct Input {
     buttons: u8,
     /// Motion too small to report yet.
     rest: (f64, f64),
+    wheel_rest: f64,
 }
 
 impl Input {
@@ -144,6 +146,7 @@ impl Input {
             held: BTreeSet::new(),
             buttons: 0,
             rest: (0.0, 0.0),
+            wheel_rest: 0.0,
         }
     }
 
@@ -211,6 +214,24 @@ impl Input {
         self.buttons = if pressed { self.buttons | bit } else { self.buttons & !bit };
         let buttons = self.buttons;
         self.vm.input(|m| m.mouse_buttons(buttons));
+    }
+
+    fn wheel(&mut self, delta: MouseScrollDelta) {
+        /// Touchpads report pixels; about this many make a notch.
+        const NOTCH_PIXELS: f64 = 40.0;
+        if !self.captured {
+            return;
+        }
+        let turned = self.wheel_rest
+            + match delta {
+                MouseScrollDelta::LineDelta(_, y) => f64::from(y),
+                MouseScrollDelta::PixelDelta(p) => p.y / NOTCH_PIXELS,
+            };
+        self.wheel_rest = turned.fract();
+        let notches = turned.trunc() as i32;
+        if notches != 0 {
+            self.vm.input(|m| m.mouse_wheel(notches));
+        }
     }
 
     fn motion(&mut self, (dx, dy): (f64, f64)) {
@@ -316,6 +337,21 @@ fn scancode(key: KeyCode) -> Option<Scancode> {
         F10 => plain(0x44),
         F11 => plain(0x57),
         F12 => plain(0x58),
+        Numpad7 => plain(0x47),
+        Numpad8 => plain(0x48),
+        Numpad9 => plain(0x49),
+        NumpadSubtract => plain(0x4A),
+        Numpad4 => plain(0x4B),
+        Numpad5 => plain(0x4C),
+        Numpad6 => plain(0x4D),
+        NumpadAdd => plain(0x4E),
+        Numpad1 => plain(0x4F),
+        Numpad2 => plain(0x50),
+        Numpad3 => plain(0x51),
+        Numpad0 => plain(0x52),
+        NumpadDecimal => plain(0x53),
+        NumpadMultiply => plain(0x37),
+        NumpadDivide => extended(0x35),
         NumpadEnter => extended(0x1C),
         AltRight => extended(0x38),
         Home => extended(0x47),

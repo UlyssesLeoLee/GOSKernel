@@ -7,7 +7,6 @@ mod builtin_bundle;
 mod clock;
 mod cow_probe;
 mod fbtest;
-mod kfont;
 mod loader_probe;
 mod real_cow_fault_probe;
 mod real_process_probe;
@@ -334,7 +333,15 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     let mut vk_keepalive_tick = vk_last_tick;
     loop {
         let lt0 = unsafe { core::arch::x86_64::_rdtsc() };
-        let report = gos_supervisor::service_system_cycle();
+        let mut report = gos_supervisor::service_system_cycle();
+        // A key that the input method composes takes a signal there and back.
+        // Several can have been typed since the last frame; do them now.
+        for _ in 0..32 {
+            if !k_desk::service() {
+                break;
+            }
+            report = gos_supervisor::service_system_cycle();
+        }
         if !report.quiesced {
             // ADR-002 §4: a non-quiescent cycle is reported, not silently
             // truncated — see gos_supervisor::CYCLE_DEPTH_CAP.
@@ -361,10 +368,10 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
             vk_keepalive_tick = now;
             k_vk_host::vk_force_refresh();
         }
-        // B3b: drain viewer→kernel input (COM3 RX) and feed it to the key queue.
+        // B3b: drain viewer→kernel input (COM3 RX) and feed it to the shell.
         // Echo each byte to the boot serial (COM1) so the round-trip is
         // observable in terminal A. k_ps2::inject_byte mirrors the real PS/2
-        // IRQ path (push into the desktop ring buffer + route to k-shell), so
+        // IRQ path (route to k-shell), so
         // viewer keystrokes drive the same graph CLI (theme switches, cypher
         // commands, ...) that a physical keyboard does.
         while let Some(b) = k_vk_host::vk_drain_input() {
@@ -458,7 +465,7 @@ impl Write for RawSerial {
     }
 }
 
-fn raw_serial_print(args: fmt::Arguments) {
+pub(crate) fn raw_serial_print(args: fmt::Arguments) {
     let _ = RawSerial.write_fmt(args);
 }
 

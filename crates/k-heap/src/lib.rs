@@ -35,7 +35,8 @@ use gos_hal::{vaddr, meta};
 const PAGE_SIZE: usize = 4096;
 
 pub const HEAP_START: usize = 0x_4444_4444_0000;
-pub const HEAP_SIZE: usize = 1024 * 1024; // 1 MiB
+/// Holds the file graph (up to 3 MiB of contents) and, while mounting, its ledger.
+pub const HEAP_SIZE: usize = 32 * 1024 * 1024;
 
 pub const NODE_VEC: VectorAddress = VectorAddress::new(2, 3, 0, 0);
 

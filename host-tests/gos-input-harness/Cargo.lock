@@ -37,6 +37,7 @@ name = "gos-input-harness"
 version = "0.1.0"
 dependencies = [
  "gos-hal",
+ "gos-protocol",
  "k-mouse",
 ]
 

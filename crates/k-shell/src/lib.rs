@@ -227,7 +227,7 @@ const THEME_NAME_WABI: &str = "wabi";
 const THEME_NAME_SHOJI: &str = "shoji";
 const THEME_KIND_WABI: u8 = DISPLAY_THEME_WABI;
 const THEME_KIND_SHOJI: u8 = DISPLAY_THEME_SHOJI;
-const CLIPBOARD_MAX_BYTES: usize = 224;
+pub const CLIPBOARD_MAX_BYTES: usize = 224;
 
 const SHELL_PLUGIN_ID: PluginId = PluginId::from_ascii("K_SHELL");
 const THEME_WABI_NODE_ID: gos_protocol::NodeId = derive_node_id(SHELL_PLUGIN_ID, "theme.wabi");
@@ -239,6 +239,12 @@ const PALETTE_GOLD_NODE_ID: gos_protocol::NodeId = derive_node_id(SHELL_PLUGIN_I
 
 static ACTIVE_THEME: AtomicU8 = AtomicU8::new(THEME_KIND_WABI);
 static CLIPBOARD_BYTES: AtomicUsize = AtomicUsize::new(0);
+static CLIPBOARD_COMMITS: AtomicUsize = AtomicUsize::new(0);
+
+/// How often the clipboard node's contents have been replaced since boot.
+pub fn clipboard_commits() -> usize {
+    CLIPBOARD_COMMITS.load(Ordering::SeqCst)
+}
 /// Resolved vector address of the k-chat node (0 = not available).
 static CHAT_TARGET: AtomicU64 = AtomicU64::new(0);
 /// 0 = normal shell, 1 = chat mode.
@@ -2112,6 +2118,7 @@ unsafe extern "C" fn clipboard_on_event(
                     if state.capture_active != 0 && state.capture_from == from {
                         state.len = state.capture_len.min(state.bytes.len());
                         CLIPBOARD_BYTES.store(state.len, Ordering::SeqCst);
+                        CLIPBOARD_COMMITS.fetch_add(1, Ordering::SeqCst);
                     }
                     state.capture_active = 0;
                     state.capture_from = 0;

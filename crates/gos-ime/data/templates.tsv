@@ -1,0 +1,78 @@
+asm,s,nasm	mov	85	mov (Intel: destination, source)	mov rax, rbx
+asm,s,nasm	mov	85	movq (AT&T: source, destination)	movq %rbx, %rax
+asm,s,nasm	prologue	80	frame prologue (Intel, x86-64)	push rbp\nmov rbp, rsp
+asm,s,nasm	prologue	80	frame prologue (AT&T, x86-64)	pushq %rbp\nmovq %rsp, %rbp
+asm,s,nasm	epilogue	70	frame epilogue (Intel)	pop rbp\nret
+asm,s,nasm	epilogue	70	frame epilogue (AT&T)	popq %rbp\nret
+asm,s,nasm	section	60	NASM text section	section .text\nglobal _start\n_start:\n    $0
+asm,s,nasm	section	60	GAS text section	.text\n.globl _start\n_start:\n    $0
+asm,s,nasm	section	60	MASM code segment	.code\nmain PROC\n    $0\nmain ENDP\nEND
+asm,s,nasm	ret	70	return	ret
+asm,s,nasm	nop	60	no operation	nop
+asm,s,nasm	syscall	60	syscall (x86-64; ABI/number depends on the OS)	syscall
+c,h	main	90	main function	int main(void) {\n    $0\n    return 0;\n}
+c,h	fori	75	for loop	for (size_t i = 0; i < count; ++i) {\n    $0\n}
+c,h	struct	70	struct	struct Name {\n    int value;\n};
+c,h	typedef	65	typedef struct	typedef struct {\n    int value;\n} Name;
+c,h	include	70	include header	#include <stdio.h>
+c,h	ifndef	60	header guard	#ifndef HEADER_H\n#define HEADER_H\n\n$0\n\n#endif
+c,h	fnptr	55	function pointer	char (*fn)(void);
+c,h	array	55	array declaration	int name[size];
+c,h	staticassert	50	_Static_assert (C11/C17)	_Static_assert(cond, "message");
+c,h	staticassert	50	static_assert (C23 keyword)	static_assert(cond, "message");
+c,h	constexpr	50	constexpr object (C23)	constexpr int NAME = value;
+c,h	nullptr	50	nullptr (C23)	nullptr
+ps1,psm1,psd1	func	80	function	function Verb-Noun {\n    param(\n        param\n    )\n    $0\n}
+ps1,psm1,psd1	foreach	75	ForEach-Object pipeline (text only)	$items | ForEach-Object {\n    $_\n}
+ps1,psm1,psd1	try	70	try/catch	try {\n    $0\n} catch {\n    throw\n}
+ps1,psm1,psd1	param	65	parameter block	param(\n    [string]$Name\n)
+ps1,psm1,psd1	cmdletbinding	55	advanced function header	[CmdletBinding()]\nparam(\n    param\n)
+ps1,psm1,psd1	gci	50	Get-ChildItem (text only, never executed)	Get-ChildItem -Path path -Recurse
+ps1,psm1,psd1	ternary	50	ternary operator (PowerShell 7+)	cond ? a : b
+ps1,psm1,psd1	coalesce	50	null-coalescing (PowerShell 7+)	value ?? default
+ps1,psm1,psd1	parallel	45	ForEach-Object -Parallel (PowerShell 7+)	$items | ForEach-Object -Parallel {\n    $_\n} -ThrottleLimit 4
+ps1,psm1,psd1	ternary	50	if/else expression (PowerShell 5.1)	$(if (cond) { a } else { b })
+py,pyw	def	80	function	def name(args):\n    $0
+py,pyw	def	85	method	def name(selfargs):\n    $0
+py,pyw	defmain	70	main entry	def main():\n    $0\n\n\nif __name__ == "__main__":\n    main()
+py,pyw	async	60	async function	async def name(args):\n    $0
+py,pyw	fori	75	for loop	for item in items:\n    $0
+py,pyw	class	75	class	class Name:\n    def __init__(selfargs):\n        $0
+py,pyw	try	70	exception handling	try:\n    $0\nexcept Exception as exc:\n    raise
+py,pyw	with	65	context manager	with resource as value:\n    $0
+py,pyw	lc	60	list comprehension	[expr for item in items]
+py,pyw	ifmain	60	__main__ guard	if __name__ == "__main__":\n    $0
+py,pyw	match	55	match statement (3.10+)	match value:\n    case pattern:\n        $0\n    case _:\n        pass
+py,pyw	dataclass	55	dataclass	@dataclass\nclass Name:\n    field: type
+rs	fnm	95	main function	fn main() {\n    $0\n}
+rs	fn	80	function	fn name(args) {\n    $0\n}
+rs	fn	85	method	fn name(&selfargs) {\n    $0\n}
+rs	pubfn	70	public function	pub fn name(args) {\n    $0\n}
+rs	async	60	async function	async fn name(args) -> Ret {\n    $0\n}
+rs	fori	75	iterator loop	for item in items.iter() {\n    $0\n}
+rs	match	80	match expression	match value {\n    pattern => expr,\n    _ => {}\n}
+rs	iflet	70	if let Some	if let Some(value) = option {\n    $0\n}
+rs	impl	75	impl block	impl Type {\n    $0\n}
+rs	implfor	65	trait impl	impl Trait for Type {\n    $0\n}
+rs	trait	65	trait	trait Name {\n    $0\n}
+rs	enum	65	enum	enum Name {\n    Variant,\n}
+rs	struct	65	struct	struct Name {\n    field: Type,\n}
+rs	result	60	Result type	Result<T, E>
+rs	option	60	Option type	Option<T>
+rs	test	55	unit test	#[test]\nfn name() {\n    $0\n}
+rs	println	70	println! macro	println!("message");
+rs	extern	40	unsafe extern block (edition 2024)	unsafe extern "C" {\n    $0\n}
+rs	extern	40	extern block (edition 2021)	extern "C" {\n    $0\n}
+ts,tsx,mts,cts	fn	80	arrow function	const name = (value: unknown): void => {\n  $0\n};
+ts,tsx,mts,cts	function	75	function	function name(args): void {\n  $0\n}
+ts,tsx,mts,cts	garrow	70	generic arrow function	const name = <T>(value: T): T => value;
+ts,tsx,mts,cts	garrow	70	generic arrow function (TSX: trailing comma)	const name = <T,>(value: T): T => value;
+ts,tsx,mts,cts	component	75	React component (TSX)	const Name = (): JSX.Element => {\n  return <div>$0</div>;\n};
+ts,tsx,mts,cts	interface	75	interface	interface Name {\n  id: string;\n}
+ts,tsx,mts,cts	type	70	type alias	type Name = string | number;
+ts,tsx,mts,cts	async	65	async function	async function name(args): Promise<void> {\n  $0\n}
+ts,tsx,mts,cts	fori	70	for-of loop	for (const item of items) {\n  $0\n}
+ts,tsx,mts,cts	guard	55	type guard	function isType(value: unknown): value is Type {\n  return $0;\n}
+ts,tsx,mts,cts	promise	55	Promise type	Promise<T>
+ts,tsx,mts,cts	enum	60	enum	enum Name {\n  Member,\n}
+ts,tsx,mts,cts	class	60	class	class Name {\n  constructor(args) {\n    $0\n  }\n}

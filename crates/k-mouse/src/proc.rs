@@ -1,5 +1,5 @@
 // ── Main processing ───────────────────────────────────────────────────────────
-// Responsibility: accumulate 3-byte PS/2 mouse packets and compute pointer motion.
+// Responsibility: accumulate 3- or 4-byte PS/2 mouse packets and compute pointer motion.
 // Emits a PointerUpdate when a complete, valid packet is received or on flush.
 
 use core::sync::atomic::Ordering;
@@ -45,7 +45,7 @@ fn flush_motion(ctx: *mut ExecutorContext) -> Option<Output> {
 }
 
 /// Accumulate a PS/2 packet byte.  Returns `Some` when a complete, valid
-/// 3-byte packet has been assembled and deltas applied.
+/// packet has been assembled and deltas applied.
 fn accumulate_byte(ctx: *mut ExecutorContext, byte: u8) -> Option<Output> {
     let slot = super::PACKET_INDEX.load(Ordering::Relaxed);
     match slot {
@@ -67,8 +67,18 @@ fn accumulate_byte(ctx: *mut ExecutorContext, byte: u8) -> Option<Output> {
             None
         }
         1 => { super::PACKET1.store(byte, Ordering::Relaxed); super::PACKET_INDEX.store(2, Ordering::Relaxed); None }
-        _ => {
+        2 if super::PACKET_LEN.load(Ordering::Relaxed) == 4 => {
             super::PACKET2.store(byte, Ordering::Relaxed);
+            super::PACKET_INDEX.store(3, Ordering::Relaxed);
+            None
+        }
+        _ => {
+            if slot == 2 {
+                super::PACKET2.store(byte, Ordering::Relaxed);
+            } else {
+                // Positive is towards the user.
+                super::MOTION_WHEEL.fetch_sub(i32::from(byte as i8), Ordering::Relaxed);
+            }
             super::PACKET_INDEX.store(0, Ordering::Relaxed);
 
             let p0 = super::PACKET0.load(Ordering::Relaxed);

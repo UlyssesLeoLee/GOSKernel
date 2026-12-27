@@ -1,0 +1,9 @@
+[package]
+name = "gos-ime-harness"
+version = "0.1.0"
+edition = "2021"
+
+[workspace]
+
+[dependencies]
+gos-ime = { path = "../../crates/gos-ime" }

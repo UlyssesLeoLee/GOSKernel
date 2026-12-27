@@ -4,9 +4,23 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::Instant;
 
 use crate::hv::{self, Exit, Kick, Vcpu};
-use crate::machine::Machine;
+use crate::machine::{self, Machine};
 use crate::memory::Region;
 use crate::video::{Mode, VRAM_BASE, VRAM_SIZE};
+
+/// Why the guest no longer runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum End {
+    PowerOff,
+    Reboot,
+    Failed(String),
+}
+
+impl From<String> for End {
+    fn from(reason: String) -> Self {
+        End::Failed(reason)
+    }
+}
 
 /// Shared handle to a running machine.
 pub struct Vm {
@@ -22,7 +36,7 @@ pub fn start(
     kernel: &[u8],
     memory: usize,
     machine: Machine,
-    on_stop: impl FnOnce(String) + Send + 'static,
+    on_stop: impl FnOnce(End) + Send + 'static,
 ) -> Result<Arc<Vm>, String> {
     let ram = Arc::new(Region::new(0, memory));
     let vram = Arc::new(Region::new(VRAM_BASE, VRAM_SIZE));
@@ -102,7 +116,7 @@ impl Vm {
         Some(mode)
     }
 
-    fn run(&self, vcpu: &mut dyn Vcpu) -> Result<std::convert::Infallible, String> {
+    fn run(&self, vcpu: &mut dyn Vcpu) -> Result<std::convert::Infallible, End> {
         loop {
             {
                 let mut m = self.lock();
@@ -121,11 +135,19 @@ impl Vm {
                     let val = self.lock().io_read(port, size);
                     vcpu.complete_read(val)?;
                 }
-                Exit::IoWrite { port, size, val } => self.lock().io_write(port, size, val),
+                Exit::IoWrite { port, size, val } => {
+                    let mut m = self.lock();
+                    m.io_write(port, size, val);
+                    match m.exit() {
+                        Some(machine::Exit::PowerOff) => return Err(End::PowerOff),
+                        Some(machine::Exit::Reboot) => return Err(End::Reboot),
+                        None => {}
+                    }
+                }
                 Exit::Halt if !vcpu.interrupts_enabled() => {
                     // Nothing can ever wake it: this is how the kernel stops
                     // after a panic.
-                    return Err("guest halted with interrupts disabled".into());
+                    return Err(End::Failed("guest halted with interrupts disabled".into()));
                 }
                 Exit::Halt => {
                     let mut m = self.lock();
@@ -134,7 +156,7 @@ impl Vm {
                     }
                 }
                 Exit::Resume => {}
-                Exit::Fatal(reason) => return Err(reason),
+                Exit::Fatal(reason) => return Err(End::Failed(reason)),
             }
         }
     }

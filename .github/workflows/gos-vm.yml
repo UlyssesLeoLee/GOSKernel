@@ -41,6 +41,16 @@ jobs:
         working-directory: tools/gos-vm
         run: cargo build --release --locked --target-dir target
 
+      - name: Boot GOS twice from one new disk
+        if: runner.os == 'Linux'
+        working-directory: tools/gos-vm
+        shell: bash
+        run: |
+          sudo chmod 666 /dev/kvm
+          for boot in 1 2; do
+            ./target/*/release/gos-vm --headless --disk disk.img --until "DESK disk=mounted files=" --timeout 60
+          done
+
       - name: Boot GOS on KVM
         if: runner.os == 'Linux'
         working-directory: tools/gos-vm

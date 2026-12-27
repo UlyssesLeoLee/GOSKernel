@@ -7,4 +7,5 @@ edition = "2021"
 
 [dependencies]
 gos-hal = { path = "../../crates/gos-hal" }
+gos-protocol = { path = "../../crates/gos-protocol" }
 k-mouse = { path = "../../crates/k-mouse" }

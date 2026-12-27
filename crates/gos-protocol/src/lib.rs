@@ -7,6 +7,7 @@
 
 pub mod block;
 pub mod edge_algebra;
+pub mod keys;
 pub use edge_algebra::{Cardinality, EdgeAttrs, EdgeBits, EdgeForm, Region, Subscribe};
 pub mod socket;
 pub mod stem;
@@ -427,6 +428,13 @@ pub const AI_CONTROL_CHAT_COMMIT: u8 = 0xA3;
 pub const CYPHER_CONTROL_QUERY_BEGIN: u8 = 0xA8;
 pub const CYPHER_CONTROL_QUERY_COMMIT: u8 = 0xA9;
 pub const IME_CONTROL_SET_MODE: u8 = 0xB0;
+/// Desktop composition: switch between pinyin and plain letters.  The shell
+/// has its own composition, set with `IME_CONTROL_SET_MODE`.
+pub const IME_CONTROL_DESKTOP_TOGGLE: u8 = 0xB1;
+/// Desktop composition: forget the letters typed so far.
+pub const IME_CONTROL_DESKTOP_CANCEL: u8 = 0xB2;
+/// To `input.focus`: move the keyboard to view `val` (`gos_hal::keys::FOCUS_*`).
+pub const INPUT_CONTROL_FOCUS: u8 = 0xB3;
 pub const IME_MODE_ASCII: u8 = 0x00;
 pub const IME_MODE_ZH_PINYIN: u8 = 0x01;
 pub const INPUT_KEY_PAGE_UP: u8 = 0xF1;

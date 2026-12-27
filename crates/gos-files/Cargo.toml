@@ -1,0 +1,9 @@
+[package]
+name = "gos-files"
+version = "0.1.0"
+edition = "2021"
+description = "Graph-native file store: folders, files, versions and content are nodes; everything between them is an edge"
+
+[dependencies]
+# force-soft: the kernel target has no OS to report CPU features.
+sha2 = { version = "0.10", default-features = false, features = ["force-soft"] }
