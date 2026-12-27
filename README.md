@@ -72,6 +72,9 @@ Run the development VM:
 pwsh -File .\run.ps1
 ```
 
+Or boot without QEMU, on the hypervisor built into Windows or Linux: see
+[tools/gos-vm](./tools/gos-vm/README.md).
+
 Run governance checks only:
 
 ```powershell

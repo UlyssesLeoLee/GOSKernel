@@ -1,0 +1,12 @@
+# Host-side tool: undo the repo-root kernel target pin so cargo builds for
+# whatever OS it runs on ("host-tuple" is resolved by cargo itself).
+[build]
+target = "host-tuple"
+
+[unstable]
+build-std = ["std", "panic_abort"]
+build-std-features = []
+
+# Ship one file: do not require the Visual C++ runtime to be installed.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

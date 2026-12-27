@@ -63,6 +63,11 @@ Constraints from those docs that are easy to violate by accident:
   input-echo strip) reuse the main shader via a second pipeline with
   `view_proj = IDENTITY` and `depth_compare = Always` — no egui/glyphon
   dependency. Follow this pattern for Phase I UI work rather than adding one.
+- `tools/gos-vm` — **detached** host-side launcher (own `[workspace]`): boots the
+  kernel ELF directly on WHPX (Windows) or KVM (Linux), no QEMU or disk image.
+  A new port device or changed boot contract in the kernel needs a matching
+  change in its `machine.rs` / `loader.rs`; `bootloader_api` must stay the same
+  exact version on both sides.
 - `tools/*.py`, `tools/*.ps1` — build/launch helpers and empirical
   verification harnesses (see §4).
 - `doc/`, `plan/` — design docs, specs, phase roadmaps (mostly Chinese),
