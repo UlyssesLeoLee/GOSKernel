@@ -5,9 +5,15 @@ extern crate alloc;
 
 mod builtin_bundle;
 mod clock;
+mod cow_probe;
 mod fbtest;
 mod kfont;
+mod loader_probe;
+mod real_cow_fault_probe;
+mod real_process_probe;
 mod ring3;
+mod ring3_indirect_probe;
+mod ring3_multidomain_probe;
 mod ring3_probe;
 
 use bootloader_api::{entry_point, BootInfo};
@@ -175,6 +181,21 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     unsafe { ring3::init(); }
     log!(LogLevel::Info, *b"BOOT\0\0\0\0\0\0\0\0\0\0\0\0", "ring3 syscall surface armed (STAR/LSTAR)");
 
+    // ADR-019 §五-5: hand gos-supervisor a pointer to the kernel's proven
+    // ring3-entry mechanism instead of it ever needing its own copy of
+    // the asm -- see gos_supervisor::register_ring3_entry's own doc
+    // comment for why (a prior duplicated-asm attempt hung, root cause
+    // never pinned down; this sidesteps that failure mode entirely).
+    {
+        let selectors = &k_gdt::gdt_state().selectors;
+        gos_supervisor::register_ring3_entry(
+            ring3_probe::enter_ring3,
+            selectors.user_code_selector.0 as u64,
+            selectors.user_data_selector.0 as u64,
+        );
+    }
+    log!(LogLevel::Info, *b"BOOT\0\0\0\0\0\0\0\0\0\0\0\0", "ring3 entry mechanism registered with gos-supervisor");
+
     // Boot-time self-test (ADR-019 §五-3): actually drop to CPL3 and
     // issue a real `syscall`, proving the trampoline programmed above
     // catches it -- the MSRs being programmed doesn't by itself prove
@@ -183,6 +204,85 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     let ring3_ok = unsafe { ring3_probe::run() };
     log!(LogLevel::Info, *b"BOOT\0\0\0\0\0\0\0\0\0\0\0\0",
         "ring3 syscall trampoline probe: {}", if ring3_ok { "PASS" } else { "FAIL" });
+
+    // Boot-time self-test (ADR-019 §五-4): a module loaded through the
+    // real gos_loader pipeline + k_vmm::map_module_segments -- not
+    // hand-poked shellcode -- actually executes in ring3 inside a fresh
+    // isolated domain's own page table, not the kernel's.
+    match unsafe { loader_probe::run() } {
+        Ok(fired) => log!(LogLevel::Info, *b"BOOT\0\0\0\0\0\0\0\0\0\0\0\0",
+            "isolated-domain loader probe: {}", if fired { "PASS" } else { "FAIL (no syscall)" }),
+        Err(reason) => log!(LogLevel::Info, *b"BOOT\0\0\0\0\0\0\0\0\0\0\0\0",
+            "isolated-domain loader probe: FAIL ({})", reason),
+    }
+
+    // Boot-time self-test (ADR-019 §二, fork-a): k_vmm's x86 hardware
+    // copy-on-write mechanism -- two isolated domains sharing one
+    // physical frame read-only, a write from either side resolved into
+    // isolation without corrupting the other's view. Not yet wired into
+    // a real #PF path (see cow_probe's own module doc comment); this
+    // proves the page-table mechanics in isolation first.
+    match unsafe { cow_probe::run() } {
+        Ok(true) => log!(LogLevel::Info, *b"BOOT\0\0\0\0\0\0\0\0\0\0\0\0",
+            "fork-a copy-on-write probe: PASS"),
+        Ok(false) => log!(LogLevel::Info, *b"BOOT\0\0\0\0\0\0\0\0\0\0\0\0",
+            "fork-a copy-on-write probe: FAIL (wrong content)"),
+        Err(reason) => log!(LogLevel::Info, *b"BOOT\0\0\0\0\0\0\0\0\0\0\0\0",
+            "fork-a copy-on-write probe: FAIL ({})", reason),
+    }
+
+    // Boot-time self-test (ADR-019 §五 Phase 1 step G): the same CoW
+    // mechanism cow_probe just proved in isolation, this time resolved
+    // through a REAL hardware #PF hitting k-idt's live trap gate instead
+    // of a direct resolve_cow_write_fault call -- the actual wiring a
+    // forked process's first write to inherited memory will go through.
+    match unsafe { real_cow_fault_probe::run() } {
+        Ok(true) => log!(LogLevel::Info, *b"BOOT\0\0\0\0\0\0\0\0\0\0\0\0",
+            "fork-a real #PF copy-on-write probe: PASS"),
+        Ok(false) => log!(LogLevel::Info, *b"BOOT\0\0\0\0\0\0\0\0\0\0\0\0",
+            "fork-a real #PF copy-on-write probe: FAIL (parent view corrupted)"),
+        Err(reason) => log!(LogLevel::Info, *b"BOOT\0\0\0\0\0\0\0\0\0\0\0\0",
+            "fork-a real #PF copy-on-write probe: FAIL ({})", reason),
+    }
+
+    // Diagnostic follow-up (ADR-019 §五-5's reverted attempt): isolate
+    // whether "not the first domain created this boot" alone breaks the
+    // unmodified ring3 trampoline, separate from that attempt's *other*
+    // change (a duplicated asm copy in a different crate). This is
+    // domain #4 by this point (loader_probe's + cow_probe's two).
+    match unsafe { ring3_multidomain_probe::run() } {
+        Ok(fired) => log!(LogLevel::Info, *b"BOOT\0\0\0\0\0\0\0\0\0\0\0\0",
+            "ring3 multi-domain probe: {}", if fired { "PASS" } else { "FAIL (no syscall)" }),
+        Err(reason) => log!(LogLevel::Info, *b"BOOT\0\0\0\0\0\0\0\0\0\0\0\0",
+            "ring3 multi-domain probe: FAIL ({})", reason),
+    }
+
+    // Boot-time self-test (ADR-019 §五-5): the production entry
+    // mechanism -- gos_supervisor::ring3_enter_domain calling through
+    // the registered function pointer, real ModuleReturn syscall
+    // completing the round trip -- not the boot probes' own sentinel.
+    match unsafe { ring3_indirect_probe::run() } {
+        Ok(fired) => log!(LogLevel::Info, *b"BOOT\0\0\0\0\0\0\0\0\0\0\0\0",
+            "ring3 indirect-entry (ModuleReturn) probe: {}", if fired { "PASS" } else { "FAIL (no syscall)" }),
+        Err(reason) => log!(LogLevel::Info, *b"BOOT\0\0\0\0\0\0\0\0\0\0\0\0",
+            "ring3 indirect-entry (ModuleReturn) probe: FAIL ({})", reason),
+    }
+
+    // Boot-time self-test (ADR-019 §五 Phase 1 verification): the whole
+    // point of this phase -- a synthetic module installed through the
+    // *real*, public install_loaded_module + bring_up_module lifecycle
+    // (Privilege::User gate, map_module's Loaded branch, registered
+    // ring3 dispatch, all reached the way a real caller would reach
+    // them) actually ends up Running, not just that the pieces work in
+    // isolation.
+    match unsafe { real_process_probe::run() } {
+        Ok(true) => log!(LogLevel::Info, *b"BOOT\0\0\0\0\0\0\0\0\0\0\0\0",
+            "real process install-and-run probe: PASS"),
+        Ok(false) => log!(LogLevel::Info, *b"BOOT\0\0\0\0\0\0\0\0\0\0\0\0",
+            "real process install-and-run probe: FAIL (not Running)"),
+        Err(reason) => log!(LogLevel::Info, *b"BOOT\0\0\0\0\0\0\0\0\0\0\0\0",
+            "real process install-and-run probe: FAIL ({})", reason),
+    }
 
     // Boot-time sanity check (ADR-019 §五-1): every bracketed native
     // dispatch should have produced a real Cr3::write_raw -- if these two

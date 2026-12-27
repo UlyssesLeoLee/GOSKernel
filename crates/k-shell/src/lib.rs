@@ -869,10 +869,12 @@ fn apply_theme_choice(sink: &ConsoleSink, theme: u8) -> bool {
 /// ADR-016 option A — `gpm install <name>`: mint a provisional node
 /// representing the package (`CypherMutation::CreateNode`, ADR-005 option
 /// A) and `Mount` it under [`PACKAGES_ROOT_NODE_VEC`], so installed
-/// packages are discoverable as one hub's `Mount` out-edges. The Mount
-/// edge is stamped `b"K_GPM"` and goes through the exact same
-/// `gos-cypher-mut` gate a human (`b"K_SHELL"`) or AI (`b"K_AI"`) mutation
-/// uses — `gpm` isn't a second privileged path (V3 Parity invariant).
+/// packages are discoverable as one hub's `Mount` out-edges. Both the
+/// CreateNode and the Mount edge are stamped `b"K_GPM"` and go through
+/// the audited supervisor gate (`apply_cypher_create_node` /
+/// `apply_cypher_mutation`) a human (`b"K_SHELL"`) or AI (`b"K_AI"`)
+/// mutation uses — `gpm` isn't a second privileged path (V3 Parity
+/// invariant; ADR-019 slice 0 closed the CreateNode half of this gap).
 ///
 /// `manifest.cypher v0`'s capability declarations (`IMPORTS`/`EXPORTS`/
 /// `DEPENDS_ON`) are explicitly **not** wired here — they stay `//`-style
@@ -884,24 +886,19 @@ fn apply_theme_choice(sink: &ConsoleSink, theme: u8) -> bool {
 ///
 /// Returns the new package node's id on success.
 pub fn gpm_install_raw(_name: &str) -> Option<gos_protocol::NodeId> {
-    use gos_cypher_mut::{apply_mutation, CypherMutation};
-
-    // CreateNode bypasses the audited-envelope gate the same way
-    // k-cypher's own `CREATE (n)` shell verb does: apply_mutation's
-    // CreateNode arm has no `EdgeId` to hand a caller and no `{props}`
-    // payload to audit yet (see this fn's own doc comment above).
-    let mut dispatcher = gos_runtime::RuntimeDispatcher;
-    let pkg_id = apply_mutation(
-        &mut dispatcher,
-        CypherMutation::CreateNode {
-            node_type: gos_protocol::RuntimeNodeType::Vector,
-            entry_policy: gos_protocol::EntryPolicy::Manual,
-            executor_id: gos_protocol::ExecutorId::ZERO,
-        },
-    )
-    .ok()??;
-
     const GPM_SOURCE: [u8; 16] = *b"K_GPM\0\0\0\0\0\0\0\0\0\0\0";
+
+    // ADR-019 slice 0: CreateNode now goes through the same audited gate
+    // as the Mount edge below (gos_supervisor::apply_cypher_create_node),
+    // closing the Parity Invariant gap this function used to carry.
+    let pkg_id = gos_supervisor::apply_cypher_create_node(
+        gos_protocol::RuntimeNodeType::Vector,
+        gos_protocol::EntryPolicy::Manual,
+        gos_protocol::ExecutorId::ZERO,
+        GPM_SOURCE,
+    )
+    .ok()?;
+
     let root_id = gos_runtime::node_id_for_vec(PACKAGES_ROOT_NODE_VEC)?;
     gos_supervisor::apply_cypher_mutation(
         gos_cypher_mut::CypherMutation::AddEdge {

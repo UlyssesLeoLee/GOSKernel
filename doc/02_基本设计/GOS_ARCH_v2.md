@@ -4,15 +4,20 @@
 |---|---|
 | 文档编号 | GOS-DOC-02-01 |
 | 所属阶段 | 02・基本设计（主线架构文档） |
-| 版本 / 状态 | v2.10 / 现行 |
+| 版本 / 状态 | v2.15 / 现行 |
 | 作成 / 审核 / 批准 | GOS 核心团队 |
 | 基线日期 | 2026-06-30 |
-| 最终更新 | 2026-07-30 |
+| 最终更新 | 2026-09-24 |
 
 **变更履历**
 
 | 版本 | 日期 | 变更内容 | 作成者 |
 |---|---|---|---|
+| v2.15 | 2026-09-24 | **§一/§二/§4.1 引导 crate 名称订正**：[ADR-011](../03_详细设计/ADR-011-hypervisor-rename-scope.md) 选项 A 已于 2026-08-03（commit `1213b9b`）将 `crates/hypervisor` 改名为 `crates/gos-kernel`，v2.14 已同步 §八表格与 ADR-011 状态栏，但正文 §一「系统身份」、§二「启动主链」、§4.1「核心 crate」三处仍以 `hypervisor` 描述现行结构，违反本文档「只讲当前事实」的口径，本版更正为 `gos-kernel`（保留原名注记）；**§4.4 新增**：补齐 workspace（根 `Cargo.toml` 47 个成员）中此前 §4.1/§4.2 未收录的 27 个 crate 的职责一览，职责描述逐一取自各 crate `src/lib.rs` 模块级文档注释（`//!`）或拓扑注释头，未新增技术判断——此缺口自 2026-07-01 起登记于 [task_v0_1_zh.md](../04_实施计划/task_v0_1_zh.md)「文档与治理同步项」，至此解决 | GOS 核心团队 |
+| v2.14 | 2026-08-14 | 核查确认自 v2.13（2026-08-13）以来源仓库新增 3 次提交，硬化日志系列仍无新增迭代，全部集中在 ADR-019（POSIX 原生进程）：① `ed5e7f8` 自审 `fork_module_domain`（Phase1-F）发现真实资源泄漏——`fork_domain` 失败时子节点的 `ModuleRecord` 未回滚，遗留空域孤儿模块，已修复，**Phase 1 spec（步骤 A-I）至此正式收口**；② `d7d7219` 新增 [process-scheduler spec](../../docs/plans/2026-08-14-process-scheduler-spec.md) 提案——Phase 1 证明了 `fork` 能产出真实 CoW 克隆域，但子进程停在 `ModuleLifecycle::Mapped` 从未被调度执行，本提案规划"从父进程 fork 调用点的完整寄存器现场恢复执行"（非抢占式，vfork 语义），明确排除真正的抢占式多任务/SMP/`wait`/`execve`/信号投递等后续独立工作；③ `48edcc2` 落地该提案步骤 A——`k-gdt` 补齐 `TSS.privilege_stack_table[0]`（RSP0），此前仅配置 4 个 IST 槽位，常规可屏蔽中断触发的 CPL3→CPL0 切换会读到 0，纯地基工作，本身不改变现有行为（QEMU 7 项启动探针仍全部 PASS）。已更新下方 §八表格 ADR-019 行；**本轮另发现**：核对 §八表格逐行状态与 `git log` 时，确认 [ADR-011](../03_详细设计/ADR-011-hypervisor-rename-scope.md) 状态栏误标"提案待选向"，实际选项 A（`crates/hypervisor`→`crates/gos-kernel`）早在 2026-08-03（commit `1213b9b`）已落地，滞后约 5 周未同步，已更正 ADR-011 自身状态栏与下方 §八表格对应行；核实过程中一并确认 ADR-002/009/010/013/015 等文档 prose 中指向 `crates/hypervisor` 旧路径的历史链接，按 ADR-011 §1.2 自身既有论证（"历史快照，不强求随代码演进同步更新"）不做批量替换，不视为新增缺口 | GOS 核心团队 |
+| v2.13 | 2026-08-13 | 核查确认自 v2.12（2026-08-11）以来源仓库新增 20 余次提交，硬化日志系列（拓扑指数族）仍无新增迭代，开发重心持续集中在 ADR-019（POSIX 原生进程）与 gos-kernel 3D 桌面图形交互（节点拖拽/gizmo，与本文档体系涉及的 doc/ 无直接对应，未收录）；ADR-019 正文由源仓库提交本身持续同步维护（v1.2→v1.9），本轮核实其 §五第 1-5 项（含 2026-08-13 解决的 ring3 派发挂死 bug）、第 6 项 fork 图层与内存 CoW 机制、§四信号均已落地，两半（fork 图层/CoW）尚未桥接，`Privilege::User` 门禁仍未开启；已更新下方 §八表格 ADR-019 行；**本轮主要工作**：ADR-002、ADR-006~ADR-017 共 13 篇 ADR 已全部按既有模板迁移至 [03_详细设计](../03_详细设计/)（文档管理票/变更履历齐备），至此 ADR-002、ADR-006~ADR-019 共 15 篇 ADR 模板化工作全部完成，本表 13 处链接同步指向新位置，详见 [README.md](../README.md) 本轮摘要 | GOS 核心团队 |
+| v2.12 | 2026-08-11 | 核查确认自 v2.11（2026-08-05）以来源仓库无新增提交（`git log` 最新提交仍为 2026-08-05 的 `41184e1`），硬化日志系列维持截至 V3.128；核实 ADR-003 编号——`git log --all --diff-filter=A` 全历史检索确认该文件从未被创建过（非归档丢失、非误删除），已更新下方脚注与 [README.md](../README.md) 待跟进事项；ADR-018、ADR-019 已按 ADR-001/004/005 既有模板迁移至 [03_详细设计](../03_详细设计/)（补充文档管理票/变更履历），本表链接同步指向新位置；ADR-019 状态行更新为§五第 1-3 项（地基工作）均已核实落地（commit `cf6a840`/`d8380cf`/`fc4c19a`/`6e97f8a`，均为 2026-08-05） | GOS 核心团队 |
+| v2.11 | 2026-08-05 | 核查确认自 v2.10（2026-07-30）以来硬化日志系列无新增迭代（仍截至 V3.128），但源仓库在同期新增了一整条此前从未在本文档收录的 ADR 驱动能力扩展线（ADR-002、ADR-006~ADR-019）；新增 §八「Phase D：ADR 驱动的能力扩展序列」逐条汇总现状（capability 图化查询、ABI 版本治理、真机显示、包管理、AI principal 统一、bootloader UEFI 迁移、POSIX 原生进程等），指向 `doc/` 根目录各 ADR 原文作为权威口径，不在本文档重复维护细节；同步在 [GRAPH_CLI_COMMANDS_zh.md](../03_详细设计/GRAPH_CLI_COMMANDS_zh.md)（v1.12→v1.13）补齐此前遗漏的 `gpm list`/`gpm install`（ADR-016）命令族 | GOS 核心团队 |
 | v2.0 | 2026-06-30 | 纳入日系工程阶段目录（02_基本设计），确立为主线架构权威文档 | GOS 核心团队 |
 | v2.1 | 2026-07-01 | 补充文档管理信息；与 [implementation_plan_v0_1_zh.md](../04_实施计划/implementation_plan_v0_1_zh.md)、[task_v0_1_zh.md](../04_实施计划/task_v0_1_zh.md) 的 Phase A/B 完成状态交叉核对一致 | GOS 核心团队 |
 | v2.2 | 2026-07-02 | §5.1「终端与图导航」此前只列出核心图导航命令，未反映 V2.8~V2.42 新增的进程管理 / 拓扑巡检 / 图论分析命令族（约 34 项硬化日志），补充概述并指向 [GRAPH_CLI_COMMANDS_zh.md](../03_详细设计/GRAPH_CLI_COMMANDS_zh.md) 作为权威命令清单，避免双写口径漂移 | GOS 核心团队 |
@@ -33,7 +38,7 @@
 
 GOS 当前的推荐架构已经不是“loader 先行、运行时补图”的原型模型，而是：
 
-- `hypervisor` 只负责最小引导
+- `gos-kernel`（原 `hypervisor`，2026-08-03 按 ADR-011 改名）只负责最小引导
 - builtin graph 是启动时注册的第一份系统图
 - `gos-runtime` 负责图登记、激活、路由、能力解析和图摘要
 - `gos-supervisor` 负责模块描述符、模块域、能力发布、实例与资源控制，以及 steady-state system cycle
@@ -45,7 +50,7 @@ GOS 当前的推荐架构已经不是“loader 先行、运行时补图”的原
 
 当前启动链固定如下：
 
-1. `hypervisor::kernel_main`
+1. `gos-kernel` 的 `kernel_main`（`crates/gos-kernel/src/main.rs`）
    - 开启 CPU 必要特性
    - 初始化 `gos-hal::vaddr` 与 `gos-hal::meta`
 2. `gos_supervisor::bootstrap(...)`
@@ -123,7 +128,7 @@ GOS 当前的推荐架构已经不是“loader 先行、运行时补图”的原
 
 | crate | 当前职责 |
 |---|---|
-| `hypervisor` | 最小引导、builtin graph bootstrap、steady-state handoff |
+| `gos-kernel`（原 `hypervisor`） | 最小引导、builtin graph bootstrap、steady-state handoff |
 | `gos-protocol` | 公共 ABI、graph 类型、module / instance / resource / heap 协议 |
 | `gos-runtime` | 图登记、节点激活、边路由、capability 解析、图摘要 |
 | `gos-supervisor` | module/domain 控制面、instance lanes、claims、heap grants、system cycle |
@@ -151,6 +156,55 @@ GOS 当前的推荐架构已经不是“loader 先行、运行时补图”的原
 - `k-ps2`, `k-idt`, `k-pmm`, `k-vmm`, `k-heap` — 此前已完成迁出
 
 `builtin_bundle::BuiltinModule` 枚举现在仅包含 `Native` 变体。`LegacyModule`、`LegacyNodeTemplate`、`legacy_node()`、`synchronize_legacy_graph()` 等 legacy 基础设施已完全移除。allowlist 为零。
+
+### 4.4 其余 workspace crate 职责一览（2026-09-24 补齐）
+
+> 口径：根 `Cargo.toml` 共 47 个 workspace 成员。§4.1（6 个）、§4.2（8 个）、§4.3（6 个 Phase A 迁出 crate）之外的 27 个 crate 列于下表。「职责」列逐一取自各 crate `src/lib.rs` 的模块级文档注释（`//!`）或拓扑注释头（`// GOS KERNEL TOPOLOGY`），「所属阶段」沿用源码注释自身的 Phase 标注；本表只做索引，不替代各 crate 源码注释的权威性。`builtin_bundle.rs` 当前登记 23 个 `BuiltinModule::Native` 模块（2026-09-24 核对）。
+
+**(1) 控制面 / 基础库**
+
+| crate | 所属阶段 | 职责 |
+|---|---|---|
+| `gos-mutation-dispatch` | V2.2a | 重写引擎调度核心：边传播调度 + 静止性（quiescence）不变式，以因果深度计量取代旧 2048 硬上限（ADR-002 §3/§4） |
+| `gos-rewrite` | V2.2 | 重写引擎 `match pattern → guard → emit` 骨架：`RewriteRule` = 结构谓词 + 快照守卫 + 输出 `CypherMutation` |
+| `gos-cypher-mut` | Phase H.1 | Cypher 写路径：受限接受边变更、`Mount`/`Use` 重绑定与临时节点创建（ADR-005 选项 A）；拒绝节点删除 / NodeId 重分配 / manifest 变更；每次变更产出 `AuditedMutation` 审计记录 |
+| `gos-ai-bridge` | Phase H.2 | `k-ai` 与内核间的类型化桥：`LlmRequest` 携带图上下文，`LlmResponse` 携带受限的 `CypherMutation` 候选，须经 `MutationGate` 人工确认后方可生效 |
+| `gos-cluster` | Phase H.3 | 分布式图寻址：`RemoteVector` 类型系统与注册表；真实网络传输经 `RemoteTransportVTable` 预留，当前仅解析本机向量 |
+| `gos-verify` | Phase H.4 | 形式化验证脚手架：关键 supervisor 安全性质的机检不变式（启用 `kani` feature 时走 Kani，否则以固定输入单元测试运行） |
+| `gos-sign` | Phase G.2 | 模块签名校验门禁：对 `ModuleDescriptor` 的签名 / `policy_hash` 执行准入，Ed25519 原语经 `SignatureVerifier` 钩子表注入 |
+| `gos-log` | Phase D.4 | 结构化日志：统一 `log!` 宏，扇出至串口后端与 control-plane 后端（`LogRecord`） |
+| `gos-journal` | Phase F.4 | 图状态日志：`ControlPlaneEnvelope` 定长 40 字节落盘格式的追加式日志，启动时回放以恢复运行时图 |
+| `gos-vfs` | Phase F.2 | 最小 VFS 类型面：`Inode` / `DirEntry` / `FileSystem` trait 与按实例的文件句柄台账（`RESOURCE_FILE_HANDLE` claim） |
+| `k-fat32` | Phase F.3.1 / F.5 | FAT32 实现（库 crate）：基于 `BlockDeviceVTable` 实现 `gos_vfs::FileSystem`，读路径 + ADR-010 写路径（簇分配 / 写入 / 创建） |
+| `gos-gfx-protocol` | Phase I.0 | 图形协议 ABI：`k-vk-host` 与宿主侧 `gos-gfx-bridge-host` 共用的 `RenderCommand` 线格式 |
+
+**(2) 原生图节点（Phase A 已迁移的基础驱动）**
+
+| crate | 职责 |
+|---|---|
+| `k-panic` / `k-serial` / `k-gdt` / `k-cpuid` / `k-pic` | panic 处理、串口输出、GDT/TSS、CPUID 探测、8259 PIC；均已迁至 manifest-native / executor-driven（Phase A，2026-04-25），与 §4.3 所列 6 个 crate 同批次 |
+
+**(3) 原生图节点（V2 起新增）**
+
+| crate | 所属阶段 | 职责 |
+|---|---|---|
+| `k-chat` | — | AI 对话桥插件：经 COM2 与宿主 `tools/chat-bridge.py` 交换 `GCHAT:` 帧，响应渲染至 VGA；按 ADR-017 接入 `gos-ai-bridge` |
+| `k-nim` | — | NVIDIA NIM / OpenAI 兼容推理插件：经 `k-net` e1000 驱动直连 TCP 调用 `/v1/chat/completions`，无需串口桥 |
+| `k-vk-host` | Phase I 前置 | 图原生可视化桥：将运行时图编码为 `@gos.vk` display list，经 COM3 发往宿主渲染（与 `k-cuda-host` 同构） |
+| `k-virtio-gpu` | ADR-013 选项 A | virtio-gpu 发现骨架：PCI 发现 + BAR 映射 + 驱动状态机，止于 `STAGE_BAR_READY`，尚无 virtqueue 数据路径 |
+| `k-core` | — | 上下文切换节点：解码 `CORE_CONTROL_SWITCH_CONTEXT` 控制信号并调用汇编 `switch_context`（`switch.S`） |
+
+**(4) 内核内图形 / 物理库（Phase I 线 B 与 R0）**
+
+| crate | 所属阶段 | 职责 |
+|---|---|---|
+| `k-fb` | Phase I.3.1 | VGA mode 13h（320×200×256 色）线性帧缓冲驱动 |
+| `k-rast` | Phase I.3.8 | 内核内软件光栅器：将内核图渲染为可旋转 3D 场景，纯 CPU 计算 |
+| `k-scene` | Phase I.2.0 | 图→`RenderCommand` 转换层：节点四边形已交付，边曲线 / 相机 / 主题 HUD 为后续切片 |
+| `k-assets` | — | 预烘焙资产：离线光线追踪渲染并量化至 `k-fb` 调色板的 `.pal` 资产，`include_bytes!` 嵌入内核 |
+| `k-rope` | Phase R0 | Verlet/XPBD 绳索求解器（纯 `no_std`、零分配库 crate，不持有图状态） |
+
+> 注：`crates/gos-gfx-bridge-host`（Phase I.1.1，宿主侧 `wgpu` 桥实现）存在于 `crates/` 目录但**不是** workspace 成员，拥有独立的 `Cargo.toml` / `rust-toolchain.toml`，以宿主目标单独构建，故不计入上述 47 个成员。Phase I 各切片的设计背景见 [PHASE_I_GRAPHICS.md](../03_详细设计/PHASE_I_GRAPHICS.md)。
 
 ## 五、当前用户可见图控制面
 
@@ -331,6 +385,30 @@ V3.126 起，Neighborhood S-variant 拓扑指数命令族收官 octacontic（80�
 - shell / cypher / AI 成为纯图客户端与控制面
 - host-backed CUDA / AI orchestration 继续保留，但必须建立在稳定的资源与实例模型上
 - 开发者体验与更丰富 UI/查询能力作为第三优先级推进
+
+### Phase D：ADR 驱动的能力扩展序列（ADR-002、ADR-006~ADR-019，进行中）
+
+在 Phase A/B/C 描述的底座之上，仓库另循 ADR（Architecture Decision Record）流程持续推进了一条独立的能力扩展序列。**本轮（2026-08-13）**已将 ADR-002、ADR-006~ADR-017 共 13 篇 ADR 按 ADR-001/004/005/018/019 既有模板全部迁移至 [03_详细设计](../03_详细设计/)（文档管理票/变更履历齐备）——至此 ADR-002、ADR-006~ADR-019 共 15 篇 ADR **全部**完成模板化，`doc/` 根目录原文件均改为归位说明跳转存根。本节只汇总现状口径，细节以各 ADR 正文为准，不在此重复维护：
+
+| ADR | 主题 | 现状 |
+|---|---|---|
+| [ADR-002](../03_详细设计/ADR-002-rewrite-engine.md) | 图重写引擎语义（Rewrite Engine） | §六渲染模型已批准 = 选项 B「图即场景」；其余条款仍为提案 |
+| [ADR-006](../03_详细设计/ADR-006-capability-graph-migration.md) | capability 检查从 `gos-supervisor` 表查询迁向 Grant 图查询 | 已选向：选项 A（影子验证层）已落地 |
+| [ADR-007](../03_详细设计/ADR-007-display-hal-scope.md) | `gos-hal::display` trait 范围与 `k-vga`/`k-vk-host` 的关系 | 已选向：选项 C 的现状澄清 + 选项 A 的措辞调整 |
+| [ADR-008](../03_详细设计/ADR-008-cross-domain-grant-mapping.md) | `NodeId`（V2 图身份）↔ `VectorAddress`（运行时身份）映射 | 已选向：选项 B（`node_id_for_vector`）已落地；选项 A 仍待 B.4.6 |
+| [ADR-009](../03_详细设计/ADR-009-f5-screenshot-scope.md) | F.5（FAT32 write + journal fsync）与截图依赖落盘的范围 | 已选向：选项 A（F.5 整体移入 V2.6） |
+| [ADR-010](../03_详细设计/ADR-010-f5-persistent-storage-path.md) | F.5 落地路径——`persistent` 边存储层分阶段建设 | 已选向：选项 A（F.5-logic 先行）· 已落地 |
+| [ADR-011](../03_详细设计/ADR-011-hypervisor-rename-scope.md) | `crates/hypervisor` 改名范围 | **已选向并落地（选项 A，commit `1213b9b`，2026-08-03）**：`crates/hypervisor` → `crates/gos-kernel`；本轮（2026-08-14）核实此前文档状态栏误标"提案待选向"约 5 周未同步，已更正 |
+| [ADR-012](../03_详细设计/ADR-012-fast-path-node-tagging.md) | Fast-path 标签节点 | 已选向：选项 B（`PermissionKind::FastPathSnapshot`）· 已落地 |
+| [ADR-013](../03_详细设计/ADR-013-real-hardware-display-mvp.md) | 真机显示 MVP（virtio-gpu vs UEFI GOP，两种成本拆分处理） | 选项 A 已选向；virtio-gpu 发现骨架已落地；UEFI GOP 半部依赖 ADR-018 |
+| [ADR-014](../03_详细设计/ADR-014-process-as-subgraph-compat-strategy.md) | 进程＝子图模型 + 兼容层策略（WASI-first / POSIX-native-first） | 已选向 B（POSIX-native-first），2026-08-05 |
+| [ADR-015](../03_详细设计/ADR-015-abi-stability-versioning-policy.md) | ABI 版本治理——三条轴线 | 已选向：选项 A（审计 + 补齐轴线②）· 已落地 |
+| [ADR-016](../03_详细设计/ADR-016-package-as-subgraph-format.md) | gpm 包格式 | 已选向：选项 A（`manifest.cypher v0` + `gpm` 作为 k-shell 子命令，命令口径见 [GRAPH_CLI_COMMANDS_zh.md §十六](../03_详细设计/GRAPH_CLI_COMMANDS_zh.md)）已落地；选项 B（`ReceptiveEdgeKind` 扩 Imports/Exports/DependsOn）未落地 |
+| [ADR-017](../03_详细设计/ADR-017-ai-principal-path-unification.md) | AI principal 与通路统一——k-chat 接入 `gos-ai-bridge` | 已选向：选项 A · 已落地 |
+| [ADR-018](../03_详细设计/ADR-018-bootloader-uefi-migration.md) | bootloader 0.9→0.11+ 迁移——UEFI 真机启动第一步 | **已落地（UEFI-only，2026-08-04）**：`crates/gos-kernel` 迁移到 `bootloader_api = "=0.11.9"`，`xtask qemu` 端到端验证通过（23/23 builtin 模块、steady-state、framebuffer 全部工作）；BIOS 双启动产线经评估后明确放弃（原因见 ADR-018 §六）。本轮（2026-08-11）已迁移至 03_详细设计 模板 |
+| [ADR-019](../03_详细设计/ADR-019-posix-process-graph-native-semantics.md) | POSIX 原生用户态进程——fork/exec/信号的图论原生语义 | §二（fork-a，内存留在图外走硬件 CoW）、§三（CLOEXEC 新增 `EdgeSpec` 属性字段）均已选向；§五第 1～5 项（内核高半区重定位、CreateNode 参数化、ring3 syscall trampoline 验证、loader 隔离域加载、ring3 派发挂死 bug 解决）均已落地；第 6 项（`fork`）图层（`fork_process`）与内存 CoW 机制（`k_vmm::fork_cow_range`/`resolve_cow_write_fault`）均已落地但两半尚未桥接；§四（信号 `sigaction`/`sigprocmask`）已落地。**第一个真实用户态进程端到端跑通 + Phase 1 spec（步骤 A-I）已于 2026-08-14 正式收口**（自审修复 `fork_module_domain` 失败时的 `ModuleRecord` 泄漏，commit `ed5e7f8`）。**新阶段（2026-08-14 提案中）**：[process-scheduler spec](../../docs/plans/2026-08-14-process-scheduler-spec.md)——让 fork 出的子进程能从父进程 fork 调用点的完整寄存器现场恢复执行（vfork 语义，非抢占式），步骤 A（`TSS.privilege_stack_table[0]`/RSP0 补齐，commit `48edcc2`）已落地，步骤 B 起（`SavedRing3Context`/`resume_ring3`）待实现。仍待：`Privilege::User` 门禁开启、真实模块安装路径、抢占式调度器（明确排除在本提案范围外）。本轮（2026-08-11）已迁移至 03_详细设计 模板，正文由源仓库提交同步维护，本轮（2026-08-14）复核与源文档一致 |
+
+> 说明：ADR-003 编号在仓库中缺档——ADR-004 引用了 ADR-002/ADR-003，但只有 ADR-002 存在对应文件。该缺口曾在 2026-07-01 轮次的 README.md 待跟进事项中短暂提及，此后多轮未持续追踪；**本轮（2026-08-11）已核实**：对源仓库执行 `git log --all --diff-filter=A -- '*ADR-003*'` 与 `git log --all -i --grep="ADR-003"` 全历史检索，均无结果——ADR-003 这个编号在本仓库的提交历史中**从未对应过任何文件**，可判定为编号预留后从未落笔（例如决策被合并进 ADR-002，或计划变更），而非归档丢失或误删除。ADR-004 中的引用维持原样存档（如实反映历史文本），不做回溯改写；本条待跟进事项标记为已解决，详见 [README.md](../README.md) 待跟进事项。
 
 ## 九、当前默认结论
 

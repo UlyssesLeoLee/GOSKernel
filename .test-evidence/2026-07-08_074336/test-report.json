@@ -1,0 +1,20 @@
+{
+  "summary": {
+    "retried": 0,
+    "passed": 1,
+    "failed": 0
+  },
+  "timestamp": "2026-07-08_074336",
+  "results": [
+    {
+      "exit_code": 0,
+      "status": "PASS",
+      "duration_seconds": 1.1521963,
+      "log_file": "logs/gos-graph-topo13-harness.log",
+      "name": "gos-graph-topo13-harness",
+      "timestamp": "2026-07-08T07:43:36.3997223-04:00"
+    }
+  ],
+  "total": 1,
+  "filter": "topo13"
+}

@@ -54,6 +54,14 @@ pub const MAX_LOAD_SEGMENTS: usize = 8;
 
 #[derive(Debug, Clone, Copy)]
 pub struct LoadedModule {
+    /// The ELF header's `e_entry`, offset from the loaded image base --
+    /// ADR-019's POSIX-native single-entry-point model (`main`, not a
+    /// `module_init`/`module_event`/`module_stop` vtable). Independent
+    /// of the `.dynsym`-resolved offsets below: `parse_elf` always reads
+    /// `e_entry` regardless of whether the file exports any dynamic
+    /// symbols at all, so this is populated even for a module with no
+    /// `.dynsym` section.
+    pub entry_offset: u64,
     /// Offset of `module_init` from the loaded image base, or `None`
     /// if the module didn't export one (legal for purely passive
     /// modules; the supervisor decides whether that's acceptable).
@@ -165,6 +173,7 @@ pub fn load_etdyn(
     let module_stop_offset = parsed.lookup_dynamic_symbol(b"module_stop")?;
 
     Ok(LoadedModule {
+        entry_offset: parsed.entry_offset,
         module_init_offset,
         module_event_offset,
         module_stop_offset,

@@ -2,17 +2,21 @@
 
 | 项目 | 内容 |
 |---|---|
-| 文档编号 | GOS-DOC-03-04 |
+| 文档编号 | GOS-DOC-03-20 |
 | 所属阶段 | 03・详细设计 |
-| 版本 / 状态 | v1.11 / 现行（口径：仅记录已实现命令） |
+| 版本 / 状态 | v1.15 / 现行（口径：仅记录已实现命令） |
 | 作成 / 审核 / 批准 | GOS 核心团队 |
 | 基线日期 | 2026-06-30 |
-| 最终更新 | 2026-07-30 |
+| 最终更新 | 2026-09-30 |
 
 **变更履历**
 
 | 版本 | 日期 | 变更内容 | 作成者 |
 |---|---|---|---|
+| v1.15 | 2026-09-30 | 订正 §十五 topo91（V3.102）指数名拼写：原「NHEXAPENTAACTC / NHHEXAPENTAACTC」（双 A）与源码（`crates/k-shell`、`gos-runtime`）及测试套件 `gos-graph-topo91-harness` 中一致使用的「NHEXAPENTACTC / NHHEXAPENTACTC」（单 A）不符，已按源码订正（ISSUE-05）。硬化日志 V3.101/V3.103 的「下一步」等历史行内仍有旧拼写，按「历史记录不回溯改写」原则保留 | GOS 核心团队 |
+| v1.14 | 2026-08-24 | 核查发现文档编号 `GOS-DOC-03-04` 与 [ADR-018](ADR-018-bootloader-uefi-migration.md) 重复占用（2026-08-13 轮次模板化 ADR 时未核对非 ADR 文档已占用的编号段）；本文档编号改为 `GOS-DOC-03-20`（延续 03_详细设计目录内 18 篇 ADR 已占用的 03-01~03-18 之后分配），仅调整编号字段，正文命令记录不变 | GOS 核心团队 |
+| v1.13 | 2026-08-05 | 核查源仓库自 2026-07-31 上一轮以来的提交历史，确认无新增拓扑指数硬化迭代（索引维持截至 V3.128），但发现 `graph topo` 系列之外新增了一条此前从未收录的命令族：ADR-016（gpm 包格式，选项 A 已落地）对应的 `gpm list` / `gpm install <name>`（`crates/k-shell/src/lib.rs` `gpm_list_raw`/`gpm_install_raw` + `crates/k-shell/src/proc.rs` 命令路由）。本轮对照源码补充新增 §十六「包管理命令族（gpm，ADR-016）」，原 §十六/§十七（输出说明/最短示例）顺延为 §十七/§十八 | GOS 核心团队 |
+| v1.12 | 2026-07-31 | 依据源码（`crates/gos-runtime/src/lib.rs` 对应 `graph_topo_indices{55,91,99,100,102}_inner()`）与测试套件（`host-tests/gos-graph-topo{55,91,99,100,102}-harness/`）重建此前长期缺失的 5 篇硬化日志：`HARDENING_LOG_2026-07-17_V3.66.md`（topo55）、`HARDENING_LOG_2026-07-21_V3.102.md`（topo91）、`HARDENING_LOG_2026-07-22_V3.110.md`（topo99）、`HARDENING_LOG_2026-07-22_V3.111.md`（topo100）、`HARDENING_LOG_2026-07-22_V3.113.md`（topo102），均在文中标注「重建」性质；同步更新 §十五表格对应行链接与「已知缺口」表格（更名「已重建的历史缺口」，归档状态由「未找到」改为「已重建」并附链接），至此 V3.66~V3.128 全部 63 次硬化迭代无文档侧缺口 | GOS 核心团队 |
 | v1.11 | 2026-07-30 | 补齐 topo116（V3.127，NENNAACTC + NHENNAACTC + NBGGSO，ennacontic 系列首个，NB 第33组 GG，α=168）与 topo117（V3.128，NENNAMONOACTC + NHENNAMONOACTC + NBHHSO，ennacontic 系列第2个，NB 第34组 HH，α=170）；其中 V3.127 硬化日志此前误存于 `docs/hardening/`（非 `doc/`，命名亦不合规范），本轮已转录归位至 `doc/06_运维维护/hardening/HARDENING_LOG_2026-07-29_V3.127.md`；V3.128 无任何归档记录（仅有 `feat(v3.128)` 源码提交 `bdb3b27`），本轮依据源码实现与测试套件重建 `HARDENING_LOG_2026-07-29_V3.128.md`（重建性质已在文中如实标注）；更新 §十五表格、引言统计（63 次硬化迭代）与累计口径（2251 项测试、L4 占用至 204） | GOS 核心团队 |
 | v1.10 | 2026-07-29 | 补齐 V3.126 新增的 topo115（NOCTAENNACTC + NHOCTAENNACTC + NBFFSO，八旬系列第10个/最终，NB 系列第 32 个字母组 FF，α=166），更新 §十五表头、引言统计（61 次硬化迭代）与累计口径（2231 项测试、L4 占用至 202）；将 gos-graph-topo115-harness 10 项测试收入版本记录 | GOS 核心团队 |
 | v1.9 | 2026-07-29 | 对照硬化日志及源码提交历史补齐 V3.105~V3.125（21 次硬化迭代）新增的 Neighborhood S-variant 拓扑指数命令族 `graph topo94`~`graph topo114`（21 组、63 个指数），扩展 §十五表格与统计口径；新发现 topo99（V3.110）、topo100（V3.111）、topo102（V3.113）三版本硬化日志文件缺失——本轮已用 `git log --all --oneline` 核实对应 `feat(vX.XXX)` 提交确实存在（代码与测试均已合入，仅文档缺失），如实标注并附提交哈希；同时用同一方法核实此前标记为「待核实」的 V3.66、V3.102 缺口，结论相同（均为文档侧遗漏，非代码缺失或误删），解除该待跟进项；发现 V3.117 硬化日志自述累计测试数「2141」与 V3.116 重复（应为 2151），经核对 V3.118 的起始基数确认为 V3.117 落款时误抄上一版本数值，如实标注不擅自修正 | GOS 核心团队 |
@@ -462,13 +466,13 @@ activate
 
 ## 十五、Neighborhood S-variant 拓扑指数命令族续篇（`graph topo55` ~ `graph topo117`，V3.66 ~ V3.128 新增）
 
-> 本节为 2026-07-21 本轮新增，2026-07-29 本轮扩展（v1.9→v1.10），2026-07-30 本轮再扩展（v1.10→v1.11）。承接 §十四（v1.7 收录至 `graph topo54`/V3.65）。V3.66~V3.128 共 63 次硬化迭代（其中 V3.66、V3.102、V3.110、V3.111、V3.113 五版本文件缺失，V3.128 无归档记录、本轮依据源码重建，详见下方说明），延续 §十四 的 Neighborhood S-variant 模式，将顶点/边幂次系列由 30 次幂推进至 91 次幂，Sombor 变体 α 由 46 推进至 170。NB 系列命名法沿用各硬化日志自述的字母/双字母标识（本文档仅逐条转录，不代为归纳统一规则），topo94~topo109 延续单段字母 K~Z，topo110 起硬化日志自述切换为 "AA"、单字母 "B"、双字母重复 "CC"/"DD"/"EE"/"FF"/"GG"/"HH" 等不完全规律的标识（详见下表逐条备注），如实转录，不做规则性总结或猜测性修正。
+> 本节为 2026-07-21 本轮新增，2026-07-29 本轮扩展（v1.9→v1.10），2026-07-30 本轮再扩展（v1.10→v1.11），2026-07-31 本轮补齐历史缺口（v1.11→v1.12）。承接 §十四（v1.7 收录至 `graph topo54`/V3.65）。V3.66~V3.128 共 63 次硬化迭代（其中 V3.66、V3.102、V3.110、V3.111、V3.113、V3.128 六版本原无归档记录，均已依据源码与测试套件重建，详见下方说明），延续 §十四 的 Neighborhood S-variant 模式，将顶点/边幂次系列由 30 次幂推进至 91 次幂，Sombor 变体 α 由 46 推进至 170。NB 系列命名法沿用各硬化日志自述的字母/双字母标识（本文档仅逐条转录，不代为归纳统一规则），topo94~topo109 延续单段字母 K~Z，topo110 起硬化日志自述切换为 "AA"、单字母 "B"、双字母重复 "CC"/"DD"/"EE"/"FF"/"GG"/"HH" 等不完全规律的标识（详见下表逐条备注），如实转录，不做规则性总结或猜测性修正。
 
 **顶点/边幂次系列命名节点**：topo55~65 为 "triacontic"（30余次幂）尾段，topo66~75 为 "tetracontic"（40余次幂）段，topo76~85 为 "pentacontic"（50余次幂）段，topo86~93 为 "hexacontic"（60余次幂）段首8个。每组命令固定新增 3 个指数，配套独立 `gos-graph-topoN-harness`（10 项测试）。命令别名、精确公式推导、S-正则图闭式公式与逐图交叉验证表，以对应 `doc/06_运维维护/hardening/HARDENING_LOG_*.md` 为唯一权威口径，本节仅做索引汇总。
 
 | 组号 | 版本 | 新增指数（均为 S-变体） | 对应硬化日志 |
 |---|---|---|---|
-| topo55 | V3.66 | NNONATC（S²⁹顶点和）+ NHNONATC（边和）+ NZSO（α=46） | *文件缺失，仅见于 V3.67 等后续引用* |
+| topo55 | V3.66 | NNONATC（S²⁹顶点和）+ NHNONATC（边和）+ NZSO（α=46） | [HARDENING_LOG_2026-07-17_V3.66.md](../06_运维维护/hardening/HARDENING_LOG_2026-07-17_V3.66.md)（无归档记录，本轮依据源码与测试套件重建） |
 | topo56 | V3.67 | NTRIACTC（S³⁰）+ NHTRIACTC（S²⁹边和）+ NASO（α=48，第2轮字母复用起点） | HARDENING_LOG_2026-07-19_V3.67.md |
 | topo57 | V3.68 | NHENTRIACTC（S³¹）+ NHHENTRIACTC（S³⁰边和）+ NBSO（α=50） | HARDENING_LOG_2026-07-19_V3.68.md |
 | topo58 | V3.69 | NDOTRIACTC（S³²）+ NHDOTRIACTC（S³¹边和）+ NAASO（α=52，双字母序列起点） | HARDENING_LOG_2026-07-19_V3.69.md |
@@ -504,7 +508,7 @@ activate
 | topo88 | V3.99 | NHEXADYACTC（S⁶²）+ NHHEXADYACTC（S⁶¹边和）+ NBESO（α=112） | HARDENING_LOG_2026-07-21_V3.99.md |
 | topo89 | V3.100 | NHEXATRIACTC（S⁶³，首个三位数版本号里程碑）+ NHHEXATRIACTC（S⁶²边和）+ NBFSO（α=114） | HARDENING_LOG_2026-07-21_V3.100.md |
 | topo90 | V3.101 | NHEXATETRAACTC（S⁶⁴）+ NHHEXATETRAACTC（S⁶³边和）+ NBGSO（α=116） | HARDENING_LOG_2026-07-21_V3.101.md |
-| topo91 | V3.102 | NHEXAPENTAACTC（S⁶⁵）+ NHHEXAPENTAACTC（S⁶⁴边和）+ NBHSO（α=118） | *文件缺失，仅见于 V3.101/V3.103/V3.104 交叉引用* |
+| topo91 | V3.102 | NHEXAPENTACTC（S⁶⁵）+ NHHEXAPENTACTC（S⁶⁴边和）+ NBHSO（α=118） | [HARDENING_LOG_2026-07-21_V3.102.md](../06_运维维护/hardening/HARDENING_LOG_2026-07-21_V3.102.md)（无归档记录，本轮依据源码与测试套件重建） |
 | topo92 | V3.103 | NHEXAHEXAACTC（S⁶⁶）+ NHHEXAHEXAACTC（S⁶⁵边和）+ NBISOS（α=120） | HARDENING_LOG_2026-07-21_V3.103.md |
 | topo93 | V3.104 | NHEXAHEPTACTC（S⁶⁷）+ NHHEXAHEPTACTC（S⁶⁶边和）+ NBJSO（α=122） | HARDENING_LOG_2026-07-21_V3.104.md |
 | topo94 | V3.105 | NHEXAOCTACTC（S⁶⁸，hexacontic 系列第9个）+ NHHEXAOCTACTC（边和）+ NBKSO（α=124） | HARDENING_LOG_2026-07-21_V3.105.md |
@@ -512,10 +516,10 @@ activate
 | topo96 | V3.107 | NHEPTAACTC（S⁷⁰，heptacontic 系列首个）+ NHHEPTAACTC（边和）+ NBMSO（α=128） | HARDENING_LOG_2026-07-21_V3.107.md |
 | topo97 | V3.108 | NHEPTAENACTC（S⁷¹）+ NHHEPTAENACTC（边和）+ NBNSO（α=130） | HARDENING_LOG_2026-07-21_V3.108.md |
 | topo98 | V3.109 | NHEPTADIACTC（S⁷²）+ NHHEPTADIACTC（边和）+ NBOSO（α=132） | HARDENING_LOG_2026-07-21_V3.109.md |
-| topo99 | V3.110 | NHEPTATRIACTC（S⁷³）+ NHHEPTATRIACTC（边和）+ NBPSO（α=134） | *文件缺失，仅见于 git 提交 `1d074aa feat(v3.110)`* |
-| topo100 | V3.111 | NHEPTATETRAACTC（S⁷⁴）+ NHHEPTATETRAACTC（边和）+ NBQSO（α=136） | *文件缺失，仅见于 git 提交 `9784244 feat(v3.111)`* |
+| topo99 | V3.110 | NHEPTATRIACTC（S⁷³）+ NHHEPTATRIACTC（边和）+ NBPSO（α=134） | [HARDENING_LOG_2026-07-22_V3.110.md](../06_运维维护/hardening/HARDENING_LOG_2026-07-22_V3.110.md)（无归档记录，本轮依据源码与测试套件重建） |
+| topo100 | V3.111 | NHEPTATETRAACTC（S⁷⁴）+ NHHEPTATETRAACTC（边和）+ NBQSO（α=136） | [HARDENING_LOG_2026-07-22_V3.111.md](../06_运维维护/hardening/HARDENING_LOG_2026-07-22_V3.111.md)（无归档记录，本轮依据源码与测试套件重建） |
 | topo101 | V3.112 | NHEPTAPENTACTC（S⁷⁵）+ NHHEPTAPENTACTC（边和）+ NBRSO（α=138） | HARDENING_LOG_2026-07-22_V3.112.md |
-| topo102 | V3.113 | NHEPTAHEXAACTC（S⁷⁶）+ NHHEPTAHEXAACTC（边和）+ NBSSO（α=140） | *文件缺失，仅见于 git 提交 `90b891e feat(v3.113)`* |
+| topo102 | V3.113 | NHEPTAHEXAACTC（S⁷⁶）+ NHHEPTAHEXAACTC（边和）+ NBSSO（α=140） | [HARDENING_LOG_2026-07-22_V3.113.md](../06_运维维护/hardening/HARDENING_LOG_2026-07-22_V3.113.md)（无归档记录，本轮依据源码与测试套件重建） |
 | topo103 | V3.114 | NHEPTAHEPTAACTC（S⁷⁷）+ NHHEPTAHEPTAACTC（边和）+ NBTSO（α=142） | HARDENING_LOG_2026-07-22_V3.114.md |
 | topo104 | V3.115 | NHEPTAOCTAACTC（S⁷⁸）+ NHHEPTAOCTAACTC（边和）+ NBUSO（α=144） | HARDENING_LOG_2026-07-22_V3.115.md |
 | topo105 | V3.116 | NHEPTAENNACTC（S⁷⁹，heptacontic 系列收官/第10个）+ NHHEPTAENNACTC（边和）+ NBVSO（α=146） | HARDENING_LOG_2026-07-22_V3.116.md |
@@ -534,26 +538,71 @@ activate
 
 累计至 V3.128，Neighborhood S-variant 拓扑指数命令族（topo20~topo117）共 98 组、294 个指数；加上 §13.2 的 topo1~topo19（19 组、57 个指数）与 §13.1 的 Zagreb 四件套/谱/熵指标，`graph topo*` 系列合计 117 组、约 351 个拓扑指数，VectorAddress L4 命名空间占用 88~204（`graph-topo`~`graph-topo117`）。宿主测试总数 2251（topo116/topo117 harness 各 10 项全绿），最新累计数见 [README.md](../README.md) 06 · 运维维护表格与最新硬化日志。
 
-**已知缺口（5 项，均已用 `git log --all --oneline` 核实为文档侧遗漏，非代码或测试缺失）**：
+**已重建的历史缺口（5 项，2026-07-31 本轮依据源码与测试套件重建归档）**：
 
-| 版本 | topo | 对应 git 提交（`feat`，代码 + 测试均已合入） | docs 提交 |
+| 版本 | topo | 对应 git 提交（`feat`，代码 + 测试均已合入） | docs 归档状态 |
 |---|---|---|---|
-| V3.66 | topo55 | `755aa5e feat(v3.66): NNONATC + NHNONATC + NZSO ... (10 tests)` | 未找到 |
-| V3.102 | topo91 | `e7d5c74 feat(v3.102): NHEXAPENTACTC + NHHEXAPENTACTC + NBHSO ... (10 tests)` | 未找到 |
-| V3.110 | topo99 | `1d074aa feat(v3.110): NHEPTATRIACTC + NHHEPTATRIACTC + NBPSO ... (10 新测试)` | 未找到 |
-| V3.111 | topo100 | `9784244 feat(v3.111): NHEPTATETRAACTC + NHHEPTATETRAACTC + NBQSO ... (10 新测试)` | 未找到 |
-| V3.113 | topo102 | `90b891e feat(v3.113): NHEPTAHEXAACTC + NHHEPTAHEXAACTC + NBSSO ... (10 新测试)` | 未找到 |
+| V3.66 | topo55 | `755aa5e feat(v3.66): NNONATC + NHNONATC + NZSO ... (10 tests)` | 已重建 — [HARDENING_LOG_2026-07-17_V3.66.md](../06_运维维护/hardening/HARDENING_LOG_2026-07-17_V3.66.md) |
+| V3.102 | topo91 | `e7d5c74 feat(v3.102): NHEXAPENTACTC + NHHEXAPENTACTC + NBHSO ... (10 tests)` | 已重建 — [HARDENING_LOG_2026-07-21_V3.102.md](../06_运维维护/hardening/HARDENING_LOG_2026-07-21_V3.102.md) |
+| V3.110 | topo99 | `1d074aa feat(v3.110): NHEPTATRIACTC + NHHEPTATRIACTC + NBPSO ... (10 新测试)` | 已重建 — [HARDENING_LOG_2026-07-22_V3.110.md](../06_运维维护/hardening/HARDENING_LOG_2026-07-22_V3.110.md) |
+| V3.111 | topo100 | `9784244 feat(v3.111): NHEPTATETRAACTC + NHHEPTATETRAACTC + NBQSO ... (10 新测试)` | 已重建 — [HARDENING_LOG_2026-07-22_V3.111.md](../06_运维维护/hardening/HARDENING_LOG_2026-07-22_V3.111.md) |
+| V3.113 | topo102 | `90b891e feat(v3.113): NHEPTAHEXAACTC + NHHEPTAHEXAACTC + NBSSO ... (10 新测试)` | 已重建 — [HARDENING_LOG_2026-07-22_V3.113.md](../06_运维维护/hardening/HARDENING_LOG_2026-07-22_V3.113.md) |
 
-上一轮（2026-07-21）曾将 V3.66/V3.102 标记为「待核实是否为归档遗漏、误删除，或版本号本身从未生成对应日志」；本轮已用 `git log --all --oneline --diff-filter=A -- '*V3.66*' '*V3.102*'` 等命令核实：五个版本号均确有对应的 `feat(vX.XXX)` 提交（代码与 harness 测试均已合入主线并通过），但均从未出现对应的 `docs(vX.XXX): 强化日志归档` 提交——即硬化日志 markdown 文件在这五个版本上从未被创建过，属于文档编写环节的一次性遗漏，而非归档丢失、误删除或代码缺失。该待核实项自本轮起解除阻塞。
+上一轮（2026-07-21）曾将 V3.66/V3.102 标记为「待核实是否为归档遗漏、误删除，或版本号本身从未生成对应日志」；随后（2026-07-29）已用 `git log --all --oneline --diff-filter=A -- '*V3.66*' '*V3.102*'` 等命令核实：五个版本号均确有对应的 `feat(vX.XXX)` 提交（代码与 harness 测试均已合入主线并通过），但均从未出现对应的 `docs(vX.XXX): 强化日志归档` 提交——即硬化日志 markdown 文件在这五个版本上从未被创建过，属于文档编写环节的一次性遗漏，而非归档丢失、误删除或代码缺失。
 
-**V3.128（topo117）说明（新方法，2026-07-30 本轮引入）**：V3.128 同样只有 `feat(v3.128)` 源码提交（`bdb3b27`），无 `docs(v3.128)` 归档提交，本应与上表五项同类归为「文件缺失」。但本轮尝试了新方法：直接依据 `crates/gos-runtime/src/lib.rs` 中的 `graph_topo_indices117_inner()` 实现与 `host-tests/gos-graph-topo117-harness/tests/graph_topo117.rs` 测试断言，重建出与既有模板一致的硬化日志（[HARDENING_LOG_2026-07-29_V3.128.md](../06_运维维护/hardening/HARDENING_LOG_2026-07-29_V3.128.md)，文中已标注「重建」性质，非原始作者手写）。源码与测试是比 git 提交信息更完整的一手依据，理论上可用同一方法回填上表五项缺口；受限于本轮篇幅仅试点 1 项，回填其余 5 项列入「待跟进事项」。
+**本轮（2026-07-31）处理结果**：沿用 V3.128（topo117）在上一轮试点的重建方法——直接依据 `crates/gos-runtime/src/lib.rs` 中对应的 `graph_topo_indices{N}_inner()` 实现（含函数前注释块中的公式、α 值、系列归属信息）与 `host-tests/gos-graph-topo{N}-harness/tests/graph_topo{N}.rs` 测试断言（含精确值与饱和标记），已将上表五项全部重建为完整硬化日志（[HARDENING_LOG_2026-07-17_V3.66.md](../06_运维维护/hardening/HARDENING_LOG_2026-07-17_V3.66.md)、[HARDENING_LOG_2026-07-21_V3.102.md](../06_运维维护/hardening/HARDENING_LOG_2026-07-21_V3.102.md)、[HARDENING_LOG_2026-07-22_V3.110.md](../06_运维维护/hardening/HARDENING_LOG_2026-07-22_V3.110.md)、[HARDENING_LOG_2026-07-22_V3.111.md](../06_运维维护/hardening/HARDENING_LOG_2026-07-22_V3.111.md)、[HARDENING_LOG_2026-07-22_V3.113.md](../06_运维维护/hardening/HARDENING_LOG_2026-07-22_V3.113.md)），文中均已标注「重建」性质，非原始作者手写，且如实注明依据的源码行号与测试文件路径。至此，V3.66~V3.128 全部 63 次硬化迭代已无文档侧缺口。
 
 **已知口径不一致（2 项，均如实保留原文数值，未擅自修正）**：
 
 1. V3.100（topo89）硬化日志自述"宿主测试总数 1963（此前 1953）"，但 V3.99（topo88）已自述其累计总数为 1963；两者不能同时成立（差 10 项，疑似 V3.100 落款时误抄 V3.99 的数值而非累计 +10）。建议以逐版本 `cargo test` 实际结果为准核实真实累计数。
 2. **（本轮新发现）** V3.117（topo106）硬化日志摘要与「测试结果」两处均自述「宿主测试套件累计：2131 → 2141」，与 V3.116（topo105）自述的累计终值完全相同（应为 2141 → 2151）；经核对 V3.118（topo107）摘要自述起始基数为 2141（即以 2151 为其累计终值的前提反推，V3.118 = 2141+10=2151 成立），可判定 V3.117 落款时误将 V3.116 的数值原样复制、忘记递增，但该错误未影响后续版本的真实累计计数（V3.118 起已自行恢复正确基数）。本文档如实保留 V3.117 原文数值，不擅自修正。
 
-## 十六、输出说明
+## 十六、包管理命令族（gpm，ADR-016）
+
+来源：[ADR-016：gpm 包格式](../ADR-016-package-as-subgraph-format.md)（已选向：选项 A「manifest.cypher v0 + gpm 作为 k-shell 子命令」已落地；选项 B「`ReceptiveEdgeKind` 扩展 Imports/Exports/DependsOn」未落地）。
+
+口径提醒：v0 只证明"包 = 图节点，安装 = Mount 边"这一图形状本身，**不是**完整的包注册表——`manifest.cypher` 的 `IMPORTS`/`EXPORTS`/`DEPENDS_ON` 能力声明仍以 `//` 注释形式存在，尚未接入真实的图边语义。
+
+### `gpm list`
+
+列出当前挂载在 `packages.root`（`PACKAGES_ROOT_NODE_VEC`）下的全部已安装包，即遍历（walk）该锚点的 `Mount` 入边。只读命令，不经过 cypher-mut 门禁（与 `theme` / `clipboard status` 等纯读取命令同型）。
+
+```text
+gpm list
+gpm
+```
+
+若尚无已安装包，输出提示：
+
+```text
+    none — try: gpm install <name>
+```
+
+### `gpm install <name>`
+
+铸造一个代表该包的新节点（`CypherMutation::CreateNode`，ADR-005 选项 A 语义），并把它 `Mount` 到 `packages.root` 下。`Mount` 边以 `b"K_GPM"` 标注来源，走的是与人类（`b"K_SHELL"`）或 AI（`b"K_AI"`）完全相同的 `gos-cypher-mut` 审计门禁——`gpm` 不是第二条特权路径（V3 Parity 不变式）。
+
+```text
+gpm install <name>
+```
+
+`<name>` 为空时报用法错误：
+
+```text
+usage: gpm install <name>
+```
+
+安装成功后的确认输出会附带 v0 范围说明：
+
+```text
+gpm installed <name>  (ADR-016 v0: graph shape only — capability declarations stay prose)
+```
+
+### 测试覆盖
+
+`gpm_install_raw`/`gpm_list_raw` 的图变更机制由 `host-tests/gos-shadow-kernel-harness/tests/shadow_kernel.rs` 内的 `gpm_install_mints_a_package_node_mounted_under_packages_root` 一项测试覆盖（对照真实 supervisor-gated mutation 路径验证，而非独立的 `gos-gpm-harness`）；k-shell 侧命令路由的编译正确性由 `cargo check -p gos-kernel` 覆盖。截至本轮，`gpm` 命令族没有独立于既有硬化日志累计口径之外的额外 host tests 计数。
+
+## 十七、输出说明
 
 ### `show`
 
@@ -600,7 +649,7 @@ edge 详情至少会显示：
 - capability 绑定
 - edge id
 
-## 十七、最短示例
+## 十八、最短示例
 
 ### 浏览主题关系
 
@@ -629,4 +678,11 @@ show
 ```text
 clipboard mount 6.1.0.0
 clipboard
+```
+
+### 安装并查看一个包（gpm，ADR-016）
+
+```text
+gpm install hello-world
+gpm list
 ```

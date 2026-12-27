@@ -15,7 +15,8 @@ use gos_protocol::{
     KernelSignalPacket, MAX_CONDITIONAL_ROUTES, NodeCell, NodeEvent, NodeExecutorVTable,
     NodeId, NodeInstanceId, NodeLifecycle, NodeLogEntry, NodeProcSummary, NodeSpec, NodeState,
     NodeTelemetry, NodeTraceEntry, PluginId, PluginManifest, PluginState, PluginSummary,
-    RoutePolicy, RuntimeEdgeType, RuntimeNodeType, Signal, StateDelta, VectorAddress,
+    RoutePolicy, RuntimeEdgeType, RuntimeNodeType, Signal, SigDisposition, SigProcMaskHow,
+    StateDelta, VectorAddress, signal_is_unmaskable, SIGKILL, SIGSTOP,
     derive_edge_vector, CONTROL_PLANE_PROTOCOL_VERSION, DISPLAY_CONTROL_SUBSCRIBE_TRIGGERED,
 };
 use spin::Mutex;
@@ -41,6 +42,8 @@ static GRAPH_GENERATION: AtomicU64 = AtomicU64::new(0);
 const MUTATION_MOUNT_EDGE_KEY: &str = "cypher.mount";
 const MUTATION_USE_EDGE_KEY: &str = "cypher.use";
 const MUTATION_LINK_EDGE_KEY: &str = "cypher.link";
+/// ADR-019 slice 0.5 — fork's capability-edge copy path.
+const MUTATION_CALL_EDGE_KEY: &str = "cypher.call";
 /// Boot-manifest self-repair only; matches the literal used by the
 /// inline `MutationDispatcher for GraphRuntime` impl above.
 const MUTATION_DEPEND_EDGE_KEY: &str = "manifest.depend";
@@ -579,6 +582,23 @@ pub struct GraphRuntime {
     node_log_head: [u8; MAX_NODES],
     /// Total lifecycle events ever logged per node slot (monotonic; saturates at u16::MAX).
     node_log_total: [u16; MAX_NODES],
+    /// ADR-019 §四 — sigprocmask, one bit per POSIX signal number (bit
+    /// `n` = signal `n+1`, matching glibc's sigset_t convention). A set
+    /// bit blocks delivery of that signal to this node.
+    sig_mask: [u64; MAX_NODES],
+    /// ADR-019 §四 — signals currently blocked-and-pending for this node
+    /// (POSIX standard signals don't queue multiple pending instances of
+    /// the same number, so a bitmask is the correct shape, not a count).
+    /// Cleared for a bit the moment that signal is unblocked and delivered.
+    sig_pending: [u64; MAX_NODES],
+    /// ADR-019 §四 — sigaction disposition per signal number, 2 bits each
+    /// (64 signals × 2 bits = 128 bits, exactly a u128): bits
+    /// `[2n, 2n+1]` hold signal `n+1`'s `SigDisposition`. There is no
+    /// per-signal handler *function pointer* to register here -- every
+    /// node already has exactly one dispatch entry point (`on_event`),
+    /// so `Catch` means "let it reach that entry point as
+    /// `Signal::Posix`", not "call a different function".
+    sig_disposition: [u128; MAX_NODES],
 }
 
 impl Default for GraphRuntime {
@@ -628,6 +648,9 @@ impl GraphRuntime {
             node_log: [[NodeLogEntry::EMPTY; MAX_NODE_LOG]; MAX_NODES],
             node_log_head: [0u8; MAX_NODES],
             node_log_total: [0u16; MAX_NODES],
+            sig_mask: [0u64; MAX_NODES],
+            sig_pending: [0u64; MAX_NODES],
+            sig_disposition: [0u128; MAX_NODES],
         }
     }
 
@@ -1237,6 +1260,7 @@ impl GraphRuntime {
             gos_cypher_mut::ReceptiveEdgeKind::Use => RuntimeEdgeType::Use,
             gos_cypher_mut::ReceptiveEdgeKind::Depend => RuntimeEdgeType::Depend,
             gos_cypher_mut::ReceptiveEdgeKind::Link => RuntimeEdgeType::Link,
+            gos_cypher_mut::ReceptiveEdgeKind::Call => RuntimeEdgeType::Call,
         };
         self.edges.iter().flatten().any(|rec| {
             rec.spec.from_node == from
@@ -1931,7 +1955,7 @@ impl GraphRuntime {
         // they are never starved behind a flood of Data signals.  If that queue
         // is full we fall back to the normal queue rather than dropping.
         match signal {
-            Signal::Control { .. } | Signal::Spawn { .. } | Signal::Terminate => {
+            Signal::Control { .. } | Signal::Spawn { .. } | Signal::Terminate | Signal::Posix { .. } => {
                 if self.control_signal_queue.push_signal(rs).is_err() {
                     self.signal_queue.push_signal(rs)
                 } else {
@@ -1940,6 +1964,111 @@ impl GraphRuntime {
             }
             _ => self.signal_queue.push_signal(rs),
         }
+    }
+
+    /// POSIX signal number -> bit index (0-63), matching glibc's
+    /// `sigset_t` convention (bit `n` = signal `n+1`). `0` and numbers
+    /// above 64 aren't valid signal numbers in this system.
+    fn sig_bit(number: u8) -> Result<u32, RuntimeError> {
+        if number == 0 || number > 64 {
+            return Err(RuntimeError::Fault("invalid signal number"));
+        }
+        Ok((number - 1) as u32)
+    }
+
+    /// ADR-019 §四 — register `number`'s disposition for `node_id`
+    /// (`sigaction`). Rejects SIGKILL/SIGSTOP, matching real POSIX
+    /// (`sigaction(SIGKILL, ...)` always fails with EINVAL).
+    pub fn sigaction_set(
+        &mut self,
+        node_id: NodeId,
+        number: u8,
+        disposition: SigDisposition,
+    ) -> Result<(), RuntimeError> {
+        if signal_is_unmaskable(number) {
+            return Err(RuntimeError::Fault("signal is unmaskable"));
+        }
+        let slot = self.node_slot_by_id(node_id).ok_or(RuntimeError::NodeNotFound)?;
+        let bit = Self::sig_bit(number)?;
+        let shift = bit * 2;
+        self.sig_disposition[slot] &= !(0b11u128 << shift);
+        self.sig_disposition[slot] |= (disposition as u128) << shift;
+        Ok(())
+    }
+
+    /// Current disposition of `number` for `node_id` -- `Default` for any
+    /// signal never explicitly registered via `sigaction_set`.
+    pub fn sigaction_get(&self, node_id: NodeId, number: u8) -> Result<SigDisposition, RuntimeError> {
+        let slot = self.node_slot_by_id(node_id).ok_or(RuntimeError::NodeNotFound)?;
+        let bit = Self::sig_bit(number)?;
+        match (self.sig_disposition[slot] >> (bit * 2)) & 0b11 {
+            1 => Ok(SigDisposition::Ignore),
+            2 => Ok(SigDisposition::Catch),
+            _ => Ok(SigDisposition::Default),
+        }
+    }
+
+    /// ADR-019 §四 — mirrors POSIX `sigprocmask(2)`: apply `how` to
+    /// `node_id`'s blocked-signal mask and return the *previous* mask.
+    /// SIGKILL/SIGSTOP's bits are silently forced clear regardless of
+    /// `set`/`how`, matching real POSIX behavior (masking them is a
+    /// no-op, not an error, when done via a bulk `set` rather than a
+    /// direct `sigaction_set` call). Any signal that was blocked and
+    /// pending, and is unblocked by this call, is delivered immediately
+    /// -- POSIX requires blocked-then-unblocked signals to actually
+    /// arrive, not stay silently dropped.
+    pub fn sigprocmask(
+        &mut self,
+        node_id: NodeId,
+        how: SigProcMaskHow,
+        set: u64,
+    ) -> Result<u64, RuntimeError> {
+        let slot = self.node_slot_by_id(node_id).ok_or(RuntimeError::NodeNotFound)?;
+        let old = self.sig_mask[slot];
+        let mut new_mask = match how {
+            SigProcMaskHow::Block => old | set,
+            SigProcMaskHow::Unblock => old & !set,
+            SigProcMaskHow::SetMask => set,
+        };
+        let unmaskable_bits = (1u64 << (SIGKILL - 1)) | (1u64 << (SIGSTOP - 1));
+        new_mask &= !unmaskable_bits;
+        self.sig_mask[slot] = new_mask;
+
+        let newly_unblocked = old & !new_mask;
+        let to_flush = self.sig_pending[slot] & newly_unblocked;
+        self.sig_pending[slot] &= !to_flush;
+        let target = self.nodes[slot]
+            .expect("node_slot_by_id only returns occupied slots")
+            .vector;
+        let mut remaining = to_flush;
+        while remaining != 0 {
+            let bit = remaining.trailing_zeros();
+            remaining &= remaining - 1;
+            let _ = self.post_signal(target, Signal::Posix { number: (bit + 1) as u8 });
+        }
+        Ok(old)
+    }
+
+    /// ADR-019 §四 — deliver POSIX signal `number` to `target`, gated by
+    /// its `sigaction`/`sigprocmask` state. `Ignore` drops it silently;
+    /// a blocked signal is recorded as pending (delivered later when
+    /// unblocked via `sigprocmask`) instead of dropped or delivered
+    /// immediately. SIGKILL/SIGSTOP bypass both gates -- they can
+    /// neither be blocked nor ignored.
+    pub fn post_posix_signal(&mut self, target: VectorAddress, number: u8) -> Result<(), RuntimeError> {
+        if signal_is_unmaskable(number) {
+            return self.post_signal(target, Signal::Posix { number });
+        }
+        let slot = self.node_slot_by_vec(target).ok_or(RuntimeError::NodeNotFound)?;
+        let bit = Self::sig_bit(number)?;
+        if (self.sig_disposition[slot] >> (bit * 2)) & 0b11 == SigDisposition::Ignore as u128 {
+            return Ok(());
+        }
+        if self.sig_mask[slot] & (1u64 << bit) != 0 {
+            self.sig_pending[slot] |= 1u64 << bit;
+            return Ok(());
+        }
+        self.post_signal(target, Signal::Posix { number })
     }
 
     fn prepare_activation(&mut self, vector: VectorAddress) -> Result<PreparedDispatch, RuntimeError> {
@@ -3368,6 +3497,7 @@ fn signal_trace_fields(signal: Signal) -> (u8, u64, u8) {
         Signal::Data { from, byte }         => (0x04, from, byte),
         Signal::Control { cmd, val: _ }     => (0x05, 0, cmd),
         Signal::Terminate                   => (0xFF, 0, 0),
+        Signal::Posix { number }            => (0x06, 0, number),
     }
 }
 
@@ -3820,6 +3950,26 @@ pub fn enqueue_ready(node_id: NodeId) -> Result<(), RuntimeError> {
 
 pub fn post_signal(target: VectorAddress, signal: Signal) -> Result<(), RuntimeError> {
     RUNTIME.lock().post_signal(target, signal)
+}
+
+/// ADR-019 §四 — see `GraphRuntime::post_posix_signal`'s doc comment.
+pub fn post_posix_signal(target: VectorAddress, number: u8) -> Result<(), RuntimeError> {
+    RUNTIME.lock().post_posix_signal(target, number)
+}
+
+/// ADR-019 §四 — see `GraphRuntime::sigaction_set`'s doc comment.
+pub fn sigaction_set(node_id: NodeId, number: u8, disposition: SigDisposition) -> Result<(), RuntimeError> {
+    RUNTIME.lock().sigaction_set(node_id, number, disposition)
+}
+
+/// ADR-019 §四 — see `GraphRuntime::sigaction_get`'s doc comment.
+pub fn sigaction_get(node_id: NodeId, number: u8) -> Result<SigDisposition, RuntimeError> {
+    RUNTIME.lock().sigaction_get(node_id, number)
+}
+
+/// ADR-019 §四 — see `GraphRuntime::sigprocmask`'s doc comment.
+pub fn sigprocmask(node_id: NodeId, how: SigProcMaskHow, set: u64) -> Result<u64, RuntimeError> {
+    RUNTIME.lock().sigprocmask(node_id, how, set)
 }
 
 // ══════════════════════════════════════════════════════════════════
@@ -4783,6 +4933,7 @@ fn signal_kind_str(s: Signal) -> &'static str {
         Signal::Data { .. }      => "Data",
         Signal::Control { .. }   => "Control",
         Signal::Terminate        => "Terminate",
+        Signal::Posix { .. }     => "Posix",
     }
 }
 
@@ -4902,6 +5053,7 @@ impl gos_cypher_mut::MutationDispatcher for GraphRuntime {
             gos_cypher_mut::ReceptiveEdgeKind::Use    => (RuntimeEdgeType::Use,    "cypher.Use"),
             gos_cypher_mut::ReceptiveEdgeKind::Depend => (RuntimeEdgeType::Depend, "manifest.depend"),
             gos_cypher_mut::ReceptiveEdgeKind::Link   => (RuntimeEdgeType::Link,   "cypher.Link"),
+            gos_cypher_mut::ReceptiveEdgeKind::Call   => (RuntimeEdgeType::Call,   "cypher.Call"),
         };
         let edge_id = gos_protocol::derive_edge_id(from, to, edge_key);
         let spec = EdgeSpec {
@@ -5183,6 +5335,7 @@ fn edge_key_for(kind: ReceptiveEdgeKind) -> &'static str {
         ReceptiveEdgeKind::Use => MUTATION_USE_EDGE_KEY,
         ReceptiveEdgeKind::Depend => MUTATION_DEPEND_EDGE_KEY,
         ReceptiveEdgeKind::Link => MUTATION_LINK_EDGE_KEY,
+        ReceptiveEdgeKind::Call => MUTATION_CALL_EDGE_KEY,
     }
 }
 
@@ -5192,6 +5345,7 @@ fn runtime_edge_type_for(kind: ReceptiveEdgeKind) -> RuntimeEdgeType {
         ReceptiveEdgeKind::Use => RuntimeEdgeType::Use,
         ReceptiveEdgeKind::Depend => RuntimeEdgeType::Depend,
         ReceptiveEdgeKind::Link => RuntimeEdgeType::Link,
+        ReceptiveEdgeKind::Call => RuntimeEdgeType::Call,
     }
 }
 

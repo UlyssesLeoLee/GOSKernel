@@ -39,6 +39,13 @@ pub enum SyscallNo {
     EmitSignal = 0x03,
     /// resolve_capability(ns_ptr, ns_len, name_ptr, name_len) -> u64
     ResolveCapability = 0x04,
+    /// module_return() — a loaded module signals "I'm done" so the
+    /// kernel returns control to whatever called
+    /// `gos_supervisor::ring3_enter_domain` (ADR-019 §五-5). Diverges
+    /// just like the boot-time probe's sentinel syscall (see
+    /// `crate::ring3_probe::on_module_return`) instead of falling
+    /// through to the normal `sysretq` epilogue.
+    ModuleReturn = 0x08,
 }
 
 /// Initialize the Ring 3 entry surface.  Call after the GDT has been
@@ -192,6 +199,7 @@ pub extern "C" fn rust_syscall_handler(
         // instead of falling through to the normal sysretq epilogue --
         // see crate::ring3_probe's module doc comment.
         x if x == crate::ring3_probe::SENTINEL_SYSCALL => crate::ring3_probe::on_sentinel_syscall(),
+        x if x == SyscallNo::ModuleReturn as u64 => crate::ring3_probe::on_module_return(),
         x if x == SyscallNo::AllocPages as u64 => {
             // alloc_pages goes through the same gos-runtime ABI shim
             // the kernel-side path uses today; quota accounting and

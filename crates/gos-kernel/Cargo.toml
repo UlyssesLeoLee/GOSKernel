@@ -17,6 +17,7 @@ gos-log = { path = "../gos-log" }
 gos-sign = { path = "../gos-sign" }
 gos-supervisor = { path = "../gos-supervisor" }
 gos-vfs = { path = "../gos-vfs" }
+gos-loader = { path = "../gos-loader" }
 k-panic = { path = "../k-panic" }
 k-serial = { path = "../k-serial" }
 k-vga = { path = "../k-vga" }

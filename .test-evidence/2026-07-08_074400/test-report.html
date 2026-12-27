@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>GOSKernel Test Report - 2026-07-08_074400</title>
+    <style>
+        body { font-family: Consolas, monospace; margin: 20px; background: #f5f5f5; }
+        .header { background: #333; color: white; padding: 15px; border-radius: 5px; }
+        .summary { display: flex; gap: 20px; margin: 20px 0; }
+        .stat { background: white; padding: 15px; border-radius: 5px; flex: 1; }
+        .stat-value { font-size: 24px; font-weight: bold; }
+        .stat-label { color: #666; margin-top: 5px; }
+        .pass { color: #28a745; }
+        .fail { color: #dc3545; }
+        .retry { color: #ffc107; }
+        .test-results { background: white; border-radius: 5px; padding: 20px; margin: 20px 0; }
+        .test-item { padding: 10px; border-bottom: 1px solid #eee; display: flex; justify-content: space-between; }
+        .test-item:last-child { border-bottom: none; }
+        .test-name { flex: 1; }
+        .test-status { padding: 5px 15px; border-radius: 3px; }
+        .status-pass { background: #d4edda; color: #155724; }
+        .status-fail { background: #f8d7da; color: #721c24; }
+        .duration { color: #999; font-size: 12px; }
+        .footer { text-align: center; color: #999; margin-top: 30px; }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>GOSKernel Automated Test Report</h1>
+        <p>Timestamp: 2026-07-08_074400</p>
+    </div>
+
+    <div class="summary">
+        <div class="stat">
+            <div class="stat-value pass">89</div>
+            <div class="stat-label">Tests Passed</div>
+        </div>
+        <div class="stat">
+            <div class="stat-value fail">0</div>
+            <div class="stat-label">Tests Failed</div>
+        </div>
+        <div class="stat">
+            <div class="stat-value retry">0</div>
+            <div class="stat-label">Tests Retried</div>
+        </div>
+        <div class="stat">
+            <div class="stat-value">89/89</div>
+            <div class="stat-label">Total Coverage</div>
+        </div>
+    </div>
+
+    <div class="test-results">
+        <h2>Test Results</h2>        <div class="test-item">
+            <div class="test-name">gos-graph-2ecc-harness<br><span class="duration">4.6578477s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-arborescence-harness<br><span class="duration">4.1163553s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-articulation-harness<br><span class="duration">4.1613017s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-assortativity-harness<br><span class="duration">3.973123s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-attractor-harness<br><span class="duration">5.2616342s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-avg-clustering-harness<br><span class="duration">4.1146045s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-bcc-harness<br><span class="duration">6.3745233s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-between-harness<br><span class="duration">3.859233s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-bimatch-harness<br><span class="duration">8.0395913s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-bridges-harness<br><span class="duration">3.8983033s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-center-harness<br><span class="duration">4.0818937s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-centrality-harness<br><span class="duration">3.4695648s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-chordal-harness<br><span class="duration">5.4199122s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-clique-harness<br><span class="duration">4.6478584s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-closeness-harness<br><span class="duration">4.7820055s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-clustering-harness<br><span class="duration">3.3808421s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-color-harness<br><span class="duration">5.4973459s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-community-harness<br><span class="duration">8.2125279s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-condensation-harness<br><span class="duration">4.759711s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-cycles-harness<br><span class="duration">3.7451581s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-dag-layers-harness<br><span class="duration">4.6554285s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-dag-longest-harness<br><span class="duration">11.0889118s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-degree-harness<br><span class="duration">5.5684243s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-density-harness<br><span class="duration">225.6733477s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-diameter-harness<br><span class="duration">45.9018669s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-diff-epoch-harness<br><span class="duration">8.0374941s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-diff-harness<br><span class="duration">6.7643082s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-domset-harness<br><span class="duration">9.8867438s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-domtree-harness<br><span class="duration">9.0227533s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-ebc-harness<br><span class="duration">11.4857152s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-eccentricity-harness<br><span class="duration">9.3727491s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-ecolor-harness<br><span class="duration">7.2142775s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-entropy-harness<br><span class="duration">4.7374134s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-eulerian-harness<br><span class="duration">4.5995021s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-fas-harness<br><span class="duration">4.7878536s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-flow-harness<br><span class="duration">4.9076153s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-fvs-harness<br><span class="duration">5.1995688s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-girth-harness<br><span class="duration">4.3984133s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-global-eff-harness<br><span class="duration">6.2525698s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-hamiltonian-harness<br><span class="duration">5.8486134s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-harmonic-harness<br><span class="duration">5.3355699s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-health-harness<br><span class="duration">4.896708s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-hits-harness<br><span class="duration">6.3877129s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-indep-harness<br><span class="duration">5.6335245s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-katz-harness<br><span class="duration">8.0680573s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-kcore-harness<br><span class="duration">5.3084252s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-link-predict-harness<br><span class="duration">4.0290565s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-local-eff-harness<br><span class="duration">4.0133491s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-min-cut-harness<br><span class="duration">5.9782347s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-modularity-harness<br><span class="duration">4.4641654s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-mpc-harness<br><span class="duration">5.5927246s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-mst-harness<br><span class="duration">4.191187s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-pagerank-harness<br><span class="duration">5.403998s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-path-harness<br><span class="duration">6.1563631s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-peripheral-harness<br><span class="duration">5.1464704s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-power-law-harness<br><span class="duration">6.2259788s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-reachable-harness<br><span class="duration">5.3004782s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-reciprocity-harness<br><span class="duration">5.0089553s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-rich-club-harness<br><span class="duration">6.1755659s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-scale-free-harness<br><span class="duration">4.7299177s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-scc-harness<br><span class="duration">6.4077403s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-shortest-harness<br><span class="duration">4.1130811s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-sim-harness<br><span class="duration">4.8573507s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-small-world-harness<br><span class="duration">3.5185227s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-snapshot-harness<br><span class="duration">3.9457266s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-spanning-harness<br><span class="duration">15.0410708s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-spectral-harness<br><span class="duration">9.6596312s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-summary-harness<br><span class="duration">5.5986359s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-summary2-harness<br><span class="duration">5.0248193s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-topo-harness<br><span class="duration">3.4849331s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-topo10-harness<br><span class="duration">3.1752518s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-topo11-harness<br><span class="duration">0.5834765s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-topo12-harness<br><span class="duration">0.6428065s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-topo13-harness<br><span class="duration">0.545862s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-topo2-harness<br><span class="duration">3.9972927s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-topo3-harness<br><span class="duration">3.6148305s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-topo4-harness<br><span class="duration">0.6030442s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-topo5-harness<br><span class="duration">3.8380323s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-topo6-harness<br><span class="duration">3.2559385s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-topo7-harness<br><span class="duration">3.2156882s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-topo8-harness<br><span class="duration">3.5057178s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-topo9-harness<br><span class="duration">4.2936208s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-toposort-harness<br><span class="duration">3.7872219s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-transitivity-harness<br><span class="duration">3.5991385s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-truss-harness<br><span class="duration">3.9879526s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-vc-harness<br><span class="duration">3.8829678s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-vconn-harness<br><span class="duration">6.4176369s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-wiener-harness<br><span class="duration">3.6965211s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>        <div class="test-item">
+            <div class="test-name">gos-graph-zagreb-harness<br><span class="duration">3.8244288s</span></div>
+            <div class="test-status status-pass">PASS</div>
+        </div>    </div>
+
+    <div class="footer">
+        <p>Full logs available in ./logs/ directory</p>
+        <p>Generated: 2026-07-08 07:56:04</p>
+    </div>
+</body>
+</html>

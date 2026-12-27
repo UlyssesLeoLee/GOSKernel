@@ -1379,7 +1379,10 @@ fn gosmod_load_etdyn_pipelines_relocs_and_symbols() {
     elf[7] = 0;
     elf[16..18].copy_from_slice(&3u16.to_le_bytes());
     elf[18..20].copy_from_slice(&62u16.to_le_bytes());
-    elf[24..32].copy_from_slice(&0u64.to_le_bytes());
+    // e_entry: nonzero and distinct from every other offset in this
+    // fixture, so a round-trip assertion below can't pass by accident
+    // (e.g. by entry_offset silently reading some other field).
+    elf[24..32].copy_from_slice(&0x50u64.to_le_bytes());
     elf[32..40].copy_from_slice(&phoff.to_le_bytes());
     elf[54..56].copy_from_slice(&56u16.to_le_bytes());
     elf[56..58].copy_from_slice(&2u16.to_le_bytes());
@@ -1453,6 +1456,7 @@ fn gosmod_load_etdyn_pipelines_relocs_and_symbols() {
     let image_base: u64 = 0xFFFF_8000_FACE_0000;
     let loaded = load_etdyn(&elf, &mut image, image_base).expect("load OK");
 
+    assert_eq!(loaded.entry_offset, 0x50, "e_entry must round-trip independent of .dynsym");
     assert_eq!(loaded.relocations_applied, 1);
     assert_eq!(loaded.module_init_offset, Some(0x100));
     assert_eq!(loaded.module_event_offset, Some(0x200));
@@ -1473,6 +1477,102 @@ fn gosmod_load_etdyn_pipelines_relocs_and_symbols() {
         }
         other => panic!("expected ImageBufferTooSmall, got {:?}", other),
     }
+}
+
+// ADR-019 §五 item 4 -- a real module has more than one PT_LOAD segment
+// with DIFFERENT permissions (.text: R+X, .data: R+W), unlike the single-
+// segment fixture above. k_vmm::map_module_segments (not host-testable --
+// k-vmm is unconditionally no_std) consumes exactly this per-segment
+// (flags, virt_addr, mem_len, file_len) tuple to decide page permissions
+// and how many bytes of each page are file-backed vs .bss; this test is
+// the host-side proof that load_etdyn preserves that shape correctly
+// through a 2-segment, page-gapped layout before it ever reaches k_vmm.
+#[test]
+fn gosmod_load_etdyn_preserves_per_segment_perms_and_bss_gap() {
+    use gos_loader::elf::{LoadSegment, PF_R, PF_W, PF_X, PT_LOAD};
+    use gos_loader::gosmod::load_etdyn;
+
+    // Layout: ELF header (0x40) + 2 PHDRs (0x70) = 0xB0, then segment 0's
+    // file bytes at 0xB0..0xB8 (8 bytes of "code"), then a page-aligned
+    // gap to segment 1 at 0x1000 (mirrors a real linker's page alignment
+    // between .text and .data), whose 4 file bytes are followed by a
+    // 0x100-byte memsz -- .bss padding within the same segment.
+    const SEG0_FILE_OFF: u64 = 0xB0;
+    const SEG0_FILE_LEN: u64 = 8;
+    const SEG1_VADDR: u64 = 0x1000;
+    const SEG1_FILE_OFF: u64 = 0x1000; // file offset happens to match vaddr here, not required in general
+    const SEG1_FILE_LEN: u64 = 4;
+    const SEG1_MEM_LEN: u64 = 0x100; // extends well past file_len -> .bss
+
+    let file_size = (SEG1_FILE_OFF + SEG1_FILE_LEN) as usize;
+    let mut elf = vec![0u8; file_size];
+    elf[..4].copy_from_slice(&[0x7F, b'E', b'L', b'F']);
+    elf[4] = 2;
+    elf[5] = 1;
+    elf[6] = 1;
+    elf[7] = 0;
+    elf[16..18].copy_from_slice(&3u16.to_le_bytes()); // ET_DYN
+    elf[18..20].copy_from_slice(&62u16.to_le_bytes()); // EM_X86_64
+    elf[24..32].copy_from_slice(&0u64.to_le_bytes()); // e_entry
+    elf[32..40].copy_from_slice(&0x40u64.to_le_bytes()); // e_phoff
+    elf[54..56].copy_from_slice(&56u16.to_le_bytes());
+    elf[56..58].copy_from_slice(&2u16.to_le_bytes()); // e_phnum = 2
+
+    // PHDR 0: .text-like, R+X, no .bss (memsz == filesz).
+    let p0 = 0x40usize;
+    elf[p0..p0 + 4].copy_from_slice(&PT_LOAD.to_le_bytes());
+    elf[p0 + 4..p0 + 8].copy_from_slice(&(PF_R | PF_X).to_le_bytes());
+    elf[p0 + 8..p0 + 16].copy_from_slice(&SEG0_FILE_OFF.to_le_bytes());
+    elf[p0 + 16..p0 + 24].copy_from_slice(&0u64.to_le_bytes()); // vaddr = 0
+    elf[p0 + 24..p0 + 32].copy_from_slice(&0u64.to_le_bytes());
+    elf[p0 + 32..p0 + 40].copy_from_slice(&SEG0_FILE_LEN.to_le_bytes());
+    elf[p0 + 40..p0 + 48].copy_from_slice(&SEG0_FILE_LEN.to_le_bytes());
+
+    // PHDR 1: .data-like, R+W, memsz > filesz (.bss tail).
+    let p1 = p0 + 56;
+    elf[p1..p1 + 4].copy_from_slice(&PT_LOAD.to_le_bytes());
+    elf[p1 + 4..p1 + 8].copy_from_slice(&(PF_R | PF_W).to_le_bytes());
+    elf[p1 + 8..p1 + 16].copy_from_slice(&SEG1_FILE_OFF.to_le_bytes());
+    elf[p1 + 16..p1 + 24].copy_from_slice(&SEG1_VADDR.to_le_bytes());
+    elf[p1 + 24..p1 + 32].copy_from_slice(&0u64.to_le_bytes());
+    elf[p1 + 32..p1 + 40].copy_from_slice(&SEG1_FILE_LEN.to_le_bytes());
+    elf[p1 + 40..p1 + 48].copy_from_slice(&SEG1_MEM_LEN.to_le_bytes());
+
+    // Distinct byte patterns per segment so a copy mix-up (segment 1's
+    // bytes landing at segment 0's offset, or vice versa) would fail the
+    // read-back assertions below instead of silently passing.
+    elf[SEG0_FILE_OFF as usize..(SEG0_FILE_OFF + SEG0_FILE_LEN) as usize]
+        .copy_from_slice(&[0xC3u8; SEG0_FILE_LEN as usize]); // e.g. `ret` filler
+    elf[SEG1_FILE_OFF as usize..(SEG1_FILE_OFF + SEG1_FILE_LEN) as usize]
+        .copy_from_slice(&[0xAAu8; SEG1_FILE_LEN as usize]);
+
+    let mut image = vec![0u8; (SEG1_VADDR + SEG1_MEM_LEN) as usize];
+    let loaded = load_etdyn(&elf, &mut image, 0xFFFF_9000_0000_0000)
+        .expect("2-segment ET_DYN loads");
+
+    assert_eq!(loaded.segment_count, 2, "both PT_LOAD entries surfaced");
+    let segs = loaded.segments();
+
+    let text: &LoadSegment = &segs[0];
+    assert_eq!(text.virt_addr, 0);
+    assert_eq!(text.file_len, SEG0_FILE_LEN);
+    assert_eq!(text.mem_len, SEG0_FILE_LEN, ".text has no .bss tail");
+    assert_eq!(text.perms(), (true, false, true), ".text is R+X, not W");
+
+    let data: &LoadSegment = &segs[1];
+    assert_eq!(data.virt_addr, SEG1_VADDR);
+    assert_eq!(data.file_len, SEG1_FILE_LEN);
+    assert_eq!(data.mem_len, SEG1_MEM_LEN, ".data keeps its .bss tail size");
+    assert_eq!(data.perms(), (true, true, false), ".data is R+W, not X");
+
+    // The loaded image buffer itself: segment 0's bytes landed at offset
+    // 0, segment 1's at SEG1_VADDR, and the .bss gap past segment 1's
+    // file_len within its mem_len is still zero (load_etdyn zeroes the
+    // whole image before copying file bytes in).
+    assert_eq!(&image[0..SEG0_FILE_LEN as usize], &[0xC3u8; SEG0_FILE_LEN as usize][..]);
+    let d0 = SEG1_VADDR as usize;
+    assert_eq!(&image[d0..d0 + SEG1_FILE_LEN as usize], &[0xAAu8; SEG1_FILE_LEN as usize][..]);
+    assert_eq!(image[d0 + SEG1_FILE_LEN as usize], 0, "bss tail stays zeroed");
 }
 
 // Phase B.4.6.2 — dynamic symbol resolution.
@@ -1755,6 +1855,37 @@ fn elf_parser_rejects_bad_inputs_and_walks_synthetic_etdyn() {
     let mut elf_arm = elf.clone();
     elf_arm[18..20].copy_from_slice(&183u16.to_le_bytes()); // EM_AARCH64
     assert_eq!(parse(&elf_arm).unwrap_err(), ElfError::NotX86_64);
+}
+
+// ADR-019 §五 item 4 -- LoadSegment::perms() decodes PF_R/PF_W/PF_X into
+// (readable, writable, executable) so the isolated-domain loading path can
+// map each PT_LOAD segment with its own page protection instead of one
+// blanket NO_EXECUTE window for the whole module image (the gap this test
+// exists to close -- k-vmm's create_isolated_address_space mapped image/
+// stack/ipc windows with a single flags value before this).
+#[test]
+fn load_segment_perms_decodes_all_flag_combinations() {
+    use gos_loader::elf::{LoadSegment, PF_R, PF_W, PF_X};
+
+    let seg = |flags: u32| LoadSegment {
+        virt_addr: 0,
+        mem_len: 0,
+        file_offset: 0,
+        file_len: 0,
+        flags,
+    };
+
+    // Typical .text: R+X, not W.
+    assert_eq!(seg(PF_R | PF_X).perms(), (true, false, true));
+    // Typical .rodata: R only.
+    assert_eq!(seg(PF_R).perms(), (true, false, false));
+    // Typical .data/.bss: R+W, not X.
+    assert_eq!(seg(PF_R | PF_W).perms(), (true, true, false));
+    // Degenerate: no bits set at all.
+    assert_eq!(seg(0).perms(), (false, false, false));
+    // All three set (unusual but not invalid ELF -- W^X is a mapping
+    // policy choice, not something the parser itself should enforce).
+    assert_eq!(seg(PF_R | PF_W | PF_X).perms(), (true, true, true));
 }
 
 // Phase D.5: ABI semver compatibility rules.  Major must match exactly;
@@ -2598,6 +2729,95 @@ fn cypher_link_creates_distinct_edge_kind() {
     assert!(
         gos_runtime::edge_id_for_vector(derive_edge_vector(edge_id)).is_none(),
         "link edge gone after RemoveEdge"
+    );
+}
+
+// ADR-019 slice 0.5 — ReceptiveEdgeKind::Call: fork's planned "copy Use/Call
+// out-edges via AddEdge" mechanism (ADR-019 §二) has no edge kind to pass
+// without this. No shell keyword exposes it (same precedent as Depend) --
+// this test drives it through apply_edge_mutation directly, the same way
+// the boot-manifest self-repair path drives Depend.
+#[test]
+fn call_edge_creates_and_removes_through_gate() {
+    use gos_cypher_mut::{CypherMutation, ReceptiveEdgeKind};
+    use gos_protocol::{
+        derive_edge_vector, derive_node_id, EntryPolicy, ExecutorId, NodeSpec, PluginId,
+        PluginManifest, RuntimeEdgeType, RuntimeNodeType, GOS_ABI_VERSION,
+    };
+
+    let _guard = TEST_LOCK.lock().expect("test lock");
+    gos_runtime::reset();
+
+    const PID: PluginId = PluginId::from_ascii("CALL_RT");
+    const KEY_A: &str = "call.a";
+    const KEY_B: &str = "call.b";
+    const VEC_A: VectorAddress = VectorAddress::new(3, 3, 3, 1);
+    const VEC_B: VectorAddress = VectorAddress::new(3, 3, 3, 2);
+
+    let spec_a = NodeSpec {
+        node_id: derive_node_id(PID, KEY_A),
+        local_node_key: KEY_A,
+        node_type: RuntimeNodeType::Service,
+        entry_policy: EntryPolicy::Manual,
+        executor_id: ExecutorId::from_ascii("native.call"),
+        state_schema_hash: 0,
+        permissions: &[],
+        exports: &[],
+        vector_ref: None,
+    };
+    let spec_b = NodeSpec {
+        local_node_key: KEY_B,
+        node_id: derive_node_id(PID, KEY_B),
+        ..spec_a
+    };
+    let manifest = PluginManifest {
+        abi_version: GOS_ABI_VERSION,
+        plugin_id: PID,
+        name: "CALL_RT",
+        version: 1,
+        depends_on: &[],
+        permissions: &[],
+        exports: &[],
+        imports: &[],
+        nodes: &[],
+        edges: &[],
+        signature: None,
+        policy_hash: [0; 16],
+    };
+    gos_runtime::discover_plugin(manifest).expect("discover");
+    gos_runtime::mark_plugin_loaded(PID).expect("loaded");
+    gos_runtime::register_node(PID, VEC_A, spec_a).expect("node a");
+    gos_runtime::register_node(PID, VEC_B, spec_b).expect("node b");
+
+    let id_a = gos_runtime::node_id_for_vec(VEC_A).expect("id_a");
+    let id_b = gos_runtime::node_id_for_vec(VEC_B).expect("id_b");
+
+    let gen0 = gos_runtime::graph_generation();
+    let edge_id = gos_runtime::apply_edge_mutation(CypherMutation::AddEdge {
+        from: id_a,
+        to: id_b,
+        edge_kind: ReceptiveEdgeKind::Call,
+    })
+    .expect("Call AddEdge applies");
+
+    assert_eq!(gos_runtime::graph_generation(), gen0 + 1);
+    let summary = gos_runtime::edge_summary(derive_edge_vector(edge_id))
+        .expect("call edge resolvable by vector");
+    assert_eq!(
+        summary.edge_type,
+        RuntimeEdgeType::Call,
+        "edge classified as Call, not Mount/Use/Link"
+    );
+
+    // Stable EdgeId across re-derivation (same key discipline as Link/Use).
+    let re_derived = gos_protocol::derive_edge_id(id_a, id_b, "cypher.call");
+    assert_eq!(re_derived, edge_id, "Call EdgeId is deterministic");
+
+    gos_runtime::apply_edge_mutation(CypherMutation::RemoveEdge { edge_id })
+        .expect("Call edge removable");
+    assert!(
+        gos_runtime::edge_id_for_vector(derive_edge_vector(edge_id)).is_none(),
+        "call edge gone after RemoveEdge"
     );
 }
 
@@ -3756,4 +3976,141 @@ fn ticks_during_a_dispatch_are_charged_to_that_instance() {
     gos_runtime::tick_pulse(); // outside any dispatch: charged to nobody
     gos_runtime::route_signal(TEST_VECTOR, Signal::Spawn { payload: 0 }).expect("route");
     assert_eq!(CHARGED.load(SeqCst), 5);
+}
+
+// ADR-019 §四 — sigprocmask/sigaction process-local state. `post_posix_signal`
+// routes through the same high-priority `control_signal_queue` as
+// `Signal::Terminate`, so `drain_control_signal()` is the observation point
+// for every test below (matches gos_runtime::drain_control_signal's own doc
+// comment: pops `control_signal_queue` specifically, not the data-signal queue).
+
+#[test]
+fn sigaction_round_trips_and_defaults_to_default_disposition() {
+    use gos_protocol::{SigDisposition, SIGKILL, SIGUSR1};
+
+    let _guard = TEST_LOCK.lock().expect("test lock");
+    install_test_node();
+    let node_id = TEST_NODE_SPECS[0].node_id;
+
+    // Never explicitly set -> Default.
+    assert_eq!(gos_runtime::sigaction_get(node_id, SIGUSR1), Ok(SigDisposition::Default));
+
+    gos_runtime::sigaction_set(node_id, SIGUSR1, SigDisposition::Catch).expect("set Catch");
+    assert_eq!(gos_runtime::sigaction_get(node_id, SIGUSR1), Ok(SigDisposition::Catch));
+
+    gos_runtime::sigaction_set(node_id, SIGUSR1, SigDisposition::Ignore).expect("overwrite Ignore");
+    assert_eq!(gos_runtime::sigaction_get(node_id, SIGUSR1), Ok(SigDisposition::Ignore));
+
+    // SIGKILL's disposition can never be changed, matching real POSIX
+    // sigaction(SIGKILL, ...) == EINVAL.
+    assert!(gos_runtime::sigaction_set(node_id, SIGKILL, SigDisposition::Ignore).is_err());
+}
+
+#[test]
+fn sigprocmask_block_unblock_setmask_returns_previous_mask() {
+    use gos_protocol::{SigProcMaskHow, SIGKILL, SIGSTOP, SIGTERM, SIGUSR1};
+
+    let _guard = TEST_LOCK.lock().expect("test lock");
+    install_test_node();
+    let node_id = TEST_NODE_SPECS[0].node_id;
+
+    let sigterm_bit = 1u64 << (SIGTERM - 1);
+    let sigusr1_bit = 1u64 << (SIGUSR1 - 1);
+
+    let old = gos_runtime::sigprocmask(node_id, SigProcMaskHow::Block, sigterm_bit).expect("block");
+    assert_eq!(old, 0, "starts unmasked");
+
+    let old = gos_runtime::sigprocmask(node_id, SigProcMaskHow::Block, sigusr1_bit).expect("block2");
+    assert_eq!(old, sigterm_bit, "Block adds to the existing mask, doesn't replace it");
+
+    let old = gos_runtime::sigprocmask(node_id, SigProcMaskHow::Unblock, sigterm_bit).expect("unblock");
+    assert_eq!(old, sigterm_bit | sigusr1_bit);
+
+    let old = gos_runtime::sigprocmask(node_id, SigProcMaskHow::SetMask, 0).expect("setmask");
+    assert_eq!(old, sigusr1_bit, "only SIGUSR1 was still blocked after the Unblock above");
+
+    // SIGKILL/SIGSTOP's bits are silently forced clear even via a bulk
+    // SetMask that names them -- matches real POSIX (masking them is a
+    // harmless no-op, not an error, unlike sigaction on them).
+    let all_bits = u64::MAX;
+    gos_runtime::sigprocmask(node_id, SigProcMaskHow::SetMask, all_bits).expect("setmask all");
+    let readback = gos_runtime::sigprocmask(node_id, SigProcMaskHow::SetMask, 0).expect("readback");
+    assert_eq!(readback & (1u64 << (SIGKILL - 1)), 0, "SIGKILL bit forced clear");
+    assert_eq!(readback & (1u64 << (SIGSTOP - 1)), 0, "SIGSTOP bit forced clear");
+}
+
+#[test]
+fn post_posix_signal_dropped_when_ignored() {
+    use gos_protocol::{SigDisposition, SIGUSR1};
+
+    let _guard = TEST_LOCK.lock().expect("test lock");
+    install_test_node();
+    let node_id = TEST_NODE_SPECS[0].node_id;
+
+    while gos_runtime::drain_control_signal().is_some() {}
+    gos_runtime::sigaction_set(node_id, SIGUSR1, SigDisposition::Ignore).expect("set Ignore");
+
+    gos_runtime::post_posix_signal(TEST_VECTOR, SIGUSR1).expect("post");
+    assert!(
+        gos_runtime::drain_control_signal().is_none(),
+        "an Ignore-disposition signal must never reach the dispatch queue"
+    );
+}
+
+#[test]
+fn post_posix_signal_blocked_then_delivered_on_unblock() {
+    use gos_protocol::{Signal, SigProcMaskHow, SIGTERM};
+
+    let _guard = TEST_LOCK.lock().expect("test lock");
+    install_test_node();
+    let node_id = TEST_NODE_SPECS[0].node_id;
+
+    while gos_runtime::drain_control_signal().is_some() {}
+    let sigterm_bit = 1u64 << (SIGTERM - 1);
+    gos_runtime::sigprocmask(node_id, SigProcMaskHow::Block, sigterm_bit).expect("block");
+
+    gos_runtime::post_posix_signal(TEST_VECTOR, SIGTERM).expect("post while blocked");
+    assert!(
+        gos_runtime::drain_control_signal().is_none(),
+        "a blocked signal must be held pending, not delivered immediately"
+    );
+
+    // Unblocking must flush the pending signal through for real -- POSIX
+    // requires a blocked-then-unblocked signal to actually arrive.
+    gos_runtime::sigprocmask(node_id, SigProcMaskHow::Unblock, sigterm_bit).expect("unblock");
+    match gos_runtime::drain_control_signal() {
+        Some((target, Signal::Posix { number })) => {
+            assert_eq!(target, TEST_VECTOR);
+            assert_eq!(number, SIGTERM);
+        }
+        other => panic!("expected the pending SIGTERM to flush through, got {:?}", other),
+    }
+    assert!(
+        gos_runtime::drain_control_signal().is_none(),
+        "unblocking must deliver the pending signal exactly once"
+    );
+}
+
+#[test]
+fn post_posix_signal_sigkill_bypasses_mask_and_disposition() {
+    use gos_protocol::{Signal, SigDisposition, SigProcMaskHow, SIGKILL};
+
+    let _guard = TEST_LOCK.lock().expect("test lock");
+    install_test_node();
+    let node_id = TEST_NODE_SPECS[0].node_id;
+
+    while gos_runtime::drain_control_signal().is_some() {}
+    // Both of these are no-ops for SIGKILL (see sigaction_set/sigprocmask's
+    // own unmaskable handling), but assert delivery is unaffected either way.
+    let _ = gos_runtime::sigaction_set(node_id, SIGKILL, SigDisposition::Ignore);
+    gos_runtime::sigprocmask(node_id, SigProcMaskHow::SetMask, u64::MAX).expect("mask everything");
+
+    gos_runtime::post_posix_signal(TEST_VECTOR, SIGKILL).expect("post SIGKILL");
+    match gos_runtime::drain_control_signal() {
+        Some((target, Signal::Posix { number })) => {
+            assert_eq!(target, TEST_VECTOR);
+            assert_eq!(number, SIGKILL);
+        }
+        other => panic!("expected SIGKILL to bypass masking entirely, got {:?}", other),
+    }
 }

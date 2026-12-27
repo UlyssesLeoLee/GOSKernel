@@ -1,6 +1,6 @@
 use gos_protocol::{
     derive_edge_id, derive_node_id, BootContext, CapabilitySpec, EdgeSpec, EntryPolicy,
-    ImportSpec, ModuleDependencySpec, ModuleDescriptor, ModuleEntry,
+    ImportSpec, ModuleDependencySpec, ModuleDescriptor, ModuleEntryPoint,
     ModuleFaultPolicy, ModuleId, ModuleImageFormat, NodeExecutorVTable, NodeSpec,
     PermissionKind, PermissionSpec, PluginId, PluginManifest, RoutePolicy,
     RuntimeEdgeType, RuntimeNodeType, Signal, VectorAddress, GOS_ABI_VERSION,
@@ -1207,9 +1207,10 @@ const fn module_descriptor_with_flags(
         exports,
         imports,
         segments: &[],
-        entry: ModuleEntry::NONE,
+        entry: ModuleEntryPoint::NONE,
         signature: None,
         flags,
+        image_bytes: &[],
     }
 }
 
