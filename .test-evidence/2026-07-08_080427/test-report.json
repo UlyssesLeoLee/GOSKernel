@@ -1,0 +1,11 @@
+{
+  "filter": "graph-hamiltonian|graph-kcore|graph-diff",
+  "timestamp": "2026-07-08_080427",
+  "summary": {
+    "failed": 0,
+    "passed": 0,
+    "retried": 0
+  },
+  "total": 0,
+  "results": []
+}

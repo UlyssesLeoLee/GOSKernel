@@ -1,0 +1,11 @@
+{
+  "summary": {
+    "passed": 0,
+    "retried": 0,
+    "failed": 0
+  },
+  "timestamp": "2026-07-08_080404",
+  "total": 0,
+  "results": [],
+  "filter": "hamiltonian|kcore|diff"
+}

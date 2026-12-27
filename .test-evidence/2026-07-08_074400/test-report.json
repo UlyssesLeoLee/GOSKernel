@@ -1,0 +1,724 @@
+{
+  "results": [
+    {
+      "status": "PASS",
+      "name": "gos-graph-2ecc-harness",
+      "exit_code": 0,
+      "duration_seconds": 4.6578477,
+      "log_file": "logs/gos-graph-2ecc-harness.log",
+      "timestamp": "2026-07-08T07:44:00.6991500-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-arborescence-harness",
+      "exit_code": 0,
+      "duration_seconds": 4.1163553,
+      "log_file": "logs/gos-graph-arborescence-harness.log",
+      "timestamp": "2026-07-08T07:44:05.4014189-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-articulation-harness",
+      "exit_code": 0,
+      "duration_seconds": 4.1613017,
+      "log_file": "logs/gos-graph-articulation-harness.log",
+      "timestamp": "2026-07-08T07:44:09.5199305-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-assortativity-harness",
+      "exit_code": 0,
+      "duration_seconds": 3.973123,
+      "log_file": "logs/gos-graph-assortativity-harness.log",
+      "timestamp": "2026-07-08T07:44:13.6826332-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-attractor-harness",
+      "exit_code": 0,
+      "duration_seconds": 5.2616342,
+      "log_file": "logs/gos-graph-attractor-harness.log",
+      "timestamp": "2026-07-08T07:44:17.6570370-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-avg-clustering-harness",
+      "exit_code": 0,
+      "duration_seconds": 4.1146045,
+      "log_file": "logs/gos-graph-avg-clustering-harness.log",
+      "timestamp": "2026-07-08T07:44:22.9200419-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-bcc-harness",
+      "exit_code": 0,
+      "duration_seconds": 6.3745233,
+      "log_file": "logs/gos-graph-bcc-harness.log",
+      "timestamp": "2026-07-08T07:44:27.0357433-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-between-harness",
+      "exit_code": 0,
+      "duration_seconds": 3.859233,
+      "log_file": "logs/gos-graph-between-harness.log",
+      "timestamp": "2026-07-08T07:44:33.4112522-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-bimatch-harness",
+      "exit_code": 0,
+      "duration_seconds": 8.0395913,
+      "log_file": "logs/gos-graph-bimatch-harness.log",
+      "timestamp": "2026-07-08T07:44:37.2717734-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-bridges-harness",
+      "exit_code": 0,
+      "duration_seconds": 3.8983033,
+      "log_file": "logs/gos-graph-bridges-harness.log",
+      "timestamp": "2026-07-08T07:44:45.3124743-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-center-harness",
+      "exit_code": 0,
+      "duration_seconds": 4.0818937,
+      "log_file": "logs/gos-graph-center-harness.log",
+      "timestamp": "2026-07-08T07:44:49.2121864-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-centrality-harness",
+      "exit_code": 0,
+      "duration_seconds": 3.4695648,
+      "log_file": "logs/gos-graph-centrality-harness.log",
+      "timestamp": "2026-07-08T07:44:53.2949704-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-chordal-harness",
+      "exit_code": 0,
+      "duration_seconds": 5.4199122,
+      "log_file": "logs/gos-graph-chordal-harness.log",
+      "timestamp": "2026-07-08T07:44:56.7655772-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-clique-harness",
+      "exit_code": 0,
+      "duration_seconds": 4.6478584,
+      "log_file": "logs/gos-graph-clique-harness.log",
+      "timestamp": "2026-07-08T07:45:02.1865284-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-closeness-harness",
+      "exit_code": 0,
+      "duration_seconds": 4.7820055,
+      "log_file": "logs/gos-graph-closeness-harness.log",
+      "timestamp": "2026-07-08T07:45:06.8352435-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-clustering-harness",
+      "exit_code": 0,
+      "duration_seconds": 3.3808421,
+      "log_file": "logs/gos-graph-clustering-harness.log",
+      "timestamp": "2026-07-08T07:45:11.6186267-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-color-harness",
+      "exit_code": 0,
+      "duration_seconds": 5.4973459,
+      "log_file": "logs/gos-graph-color-harness.log",
+      "timestamp": "2026-07-08T07:45:15.0003249-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-community-harness",
+      "exit_code": 0,
+      "duration_seconds": 8.2125279,
+      "log_file": "logs/gos-graph-community-harness.log",
+      "timestamp": "2026-07-08T07:45:20.4991658-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-condensation-harness",
+      "exit_code": 0,
+      "duration_seconds": 4.759711,
+      "log_file": "logs/gos-graph-condensation-harness.log",
+      "timestamp": "2026-07-08T07:45:28.7123828-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-cycles-harness",
+      "exit_code": 0,
+      "duration_seconds": 3.7451581,
+      "log_file": "logs/gos-graph-cycles-harness.log",
+      "timestamp": "2026-07-08T07:45:33.4727933-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-dag-layers-harness",
+      "exit_code": 0,
+      "duration_seconds": 4.6554285,
+      "log_file": "logs/gos-graph-dag-layers-harness.log",
+      "timestamp": "2026-07-08T07:45:37.2188169-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-dag-longest-harness",
+      "exit_code": 0,
+      "duration_seconds": 11.0889118,
+      "log_file": "logs/gos-graph-dag-longest-harness.log",
+      "timestamp": "2026-07-08T07:45:41.8753726-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-degree-harness",
+      "exit_code": 0,
+      "duration_seconds": 5.5684243,
+      "log_file": "logs/gos-graph-degree-harness.log",
+      "timestamp": "2026-07-08T07:45:52.9658410-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-density-harness",
+      "exit_code": 0,
+      "duration_seconds": 225.6733477,
+      "log_file": "logs/gos-graph-density-harness.log",
+      "timestamp": "2026-07-08T07:45:58.5350864-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-diameter-harness",
+      "exit_code": 0,
+      "duration_seconds": 45.9018669,
+      "log_file": "logs/gos-graph-diameter-harness.log",
+      "timestamp": "2026-07-08T07:49:44.2134576-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-diff-epoch-harness",
+      "exit_code": 0,
+      "duration_seconds": 8.0374941,
+      "log_file": "logs/gos-graph-diff-epoch-harness.log",
+      "timestamp": "2026-07-08T07:50:30.1167620-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-diff-harness",
+      "exit_code": 0,
+      "duration_seconds": 6.7643082,
+      "log_file": "logs/gos-graph-diff-harness.log",
+      "timestamp": "2026-07-08T07:50:38.1744363-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-domset-harness",
+      "exit_code": 0,
+      "duration_seconds": 9.8867438,
+      "log_file": "logs/gos-graph-domset-harness.log",
+      "timestamp": "2026-07-08T07:50:44.9807990-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-domtree-harness",
+      "exit_code": 0,
+      "duration_seconds": 9.0227533,
+      "log_file": "logs/gos-graph-domtree-harness.log",
+      "timestamp": "2026-07-08T07:50:54.8920935-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-ebc-harness",
+      "exit_code": 0,
+      "duration_seconds": 11.4857152,
+      "log_file": "logs/gos-graph-ebc-harness.log",
+      "timestamp": "2026-07-08T07:51:03.9155877-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-eccentricity-harness",
+      "exit_code": 0,
+      "duration_seconds": 9.3727491,
+      "log_file": "logs/gos-graph-eccentricity-harness.log",
+      "timestamp": "2026-07-08T07:51:15.4075199-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-ecolor-harness",
+      "exit_code": 0,
+      "duration_seconds": 7.2142775,
+      "log_file": "logs/gos-graph-ecolor-harness.log",
+      "timestamp": "2026-07-08T07:51:24.7831486-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-entropy-harness",
+      "exit_code": 0,
+      "duration_seconds": 4.7374134,
+      "log_file": "logs/gos-graph-entropy-harness.log",
+      "timestamp": "2026-07-08T07:51:31.9987394-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-eulerian-harness",
+      "exit_code": 0,
+      "duration_seconds": 4.5995021,
+      "log_file": "logs/gos-graph-eulerian-harness.log",
+      "timestamp": "2026-07-08T07:51:36.7371498-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-fas-harness",
+      "exit_code": 0,
+      "duration_seconds": 4.7878536,
+      "log_file": "logs/gos-graph-fas-harness.log",
+      "timestamp": "2026-07-08T07:51:41.3379922-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-flow-harness",
+      "exit_code": 0,
+      "duration_seconds": 4.9076153,
+      "log_file": "logs/gos-graph-flow-harness.log",
+      "timestamp": "2026-07-08T07:51:46.1266881-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-fvs-harness",
+      "exit_code": 0,
+      "duration_seconds": 5.1995688,
+      "log_file": "logs/gos-graph-fvs-harness.log",
+      "timestamp": "2026-07-08T07:51:51.0354250-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-girth-harness",
+      "exit_code": 0,
+      "duration_seconds": 4.3984133,
+      "log_file": "logs/gos-graph-girth-harness.log",
+      "timestamp": "2026-07-08T07:51:56.2360479-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-global-eff-harness",
+      "exit_code": 0,
+      "duration_seconds": 6.2525698,
+      "log_file": "logs/gos-graph-global-eff-harness.log",
+      "timestamp": "2026-07-08T07:52:00.6350813-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-hamiltonian-harness",
+      "exit_code": 0,
+      "duration_seconds": 5.8486134,
+      "log_file": "logs/gos-graph-hamiltonian-harness.log",
+      "timestamp": "2026-07-08T07:52:06.8885994-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-harmonic-harness",
+      "exit_code": 0,
+      "duration_seconds": 5.3355699,
+      "log_file": "logs/gos-graph-harmonic-harness.log",
+      "timestamp": "2026-07-08T07:52:12.7381396-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-health-harness",
+      "exit_code": 0,
+      "duration_seconds": 4.896708,
+      "log_file": "logs/gos-graph-health-harness.log",
+      "timestamp": "2026-07-08T07:52:18.0746503-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-hits-harness",
+      "exit_code": 0,
+      "duration_seconds": 6.3877129,
+      "log_file": "logs/gos-graph-hits-harness.log",
+      "timestamp": "2026-07-08T07:52:22.9720391-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-indep-harness",
+      "exit_code": 0,
+      "duration_seconds": 5.6335245,
+      "log_file": "logs/gos-graph-indep-harness.log",
+      "timestamp": "2026-07-08T07:52:29.3603189-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-katz-harness",
+      "exit_code": 0,
+      "duration_seconds": 8.0680573,
+      "log_file": "logs/gos-graph-katz-harness.log",
+      "timestamp": "2026-07-08T07:52:34.9945736-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-kcore-harness",
+      "exit_code": 0,
+      "duration_seconds": 5.3084252,
+      "log_file": "logs/gos-graph-kcore-harness.log",
+      "timestamp": "2026-07-08T07:52:43.0637376-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-link-predict-harness",
+      "exit_code": 0,
+      "duration_seconds": 4.0290565,
+      "log_file": "logs/gos-graph-link-predict-harness.log",
+      "timestamp": "2026-07-08T07:52:48.3730942-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-local-eff-harness",
+      "exit_code": 0,
+      "duration_seconds": 4.0133491,
+      "log_file": "logs/gos-graph-local-eff-harness.log",
+      "timestamp": "2026-07-08T07:52:52.4033116-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-min-cut-harness",
+      "exit_code": 0,
+      "duration_seconds": 5.9782347,
+      "log_file": "logs/gos-graph-min-cut-harness.log",
+      "timestamp": "2026-07-08T07:52:56.4177758-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-modularity-harness",
+      "exit_code": 0,
+      "duration_seconds": 4.4641654,
+      "log_file": "logs/gos-graph-modularity-harness.log",
+      "timestamp": "2026-07-08T07:53:02.3966409-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-mpc-harness",
+      "exit_code": 0,
+      "duration_seconds": 5.5927246,
+      "log_file": "logs/gos-graph-mpc-harness.log",
+      "timestamp": "2026-07-08T07:53:06.8617574-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-mst-harness",
+      "exit_code": 0,
+      "duration_seconds": 4.191187,
+      "log_file": "logs/gos-graph-mst-harness.log",
+      "timestamp": "2026-07-08T07:53:12.4552052-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-pagerank-harness",
+      "exit_code": 0,
+      "duration_seconds": 5.403998,
+      "log_file": "logs/gos-graph-pagerank-harness.log",
+      "timestamp": "2026-07-08T07:53:16.6472812-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-path-harness",
+      "exit_code": 0,
+      "duration_seconds": 6.1563631,
+      "log_file": "logs/gos-graph-path-harness.log",
+      "timestamp": "2026-07-08T07:53:22.0519752-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-peripheral-harness",
+      "exit_code": 0,
+      "duration_seconds": 5.1464704,
+      "log_file": "logs/gos-graph-peripheral-harness.log",
+      "timestamp": "2026-07-08T07:53:28.2094311-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-power-law-harness",
+      "exit_code": 0,
+      "duration_seconds": 6.2259788,
+      "log_file": "logs/gos-graph-power-law-harness.log",
+      "timestamp": "2026-07-08T07:53:33.3567114-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-reachable-harness",
+      "exit_code": 0,
+      "duration_seconds": 5.3004782,
+      "log_file": "logs/gos-graph-reachable-harness.log",
+      "timestamp": "2026-07-08T07:53:39.5834159-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-reciprocity-harness",
+      "exit_code": 0,
+      "duration_seconds": 5.0089553,
+      "log_file": "logs/gos-graph-reciprocity-harness.log",
+      "timestamp": "2026-07-08T07:53:44.8849734-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-rich-club-harness",
+      "exit_code": 0,
+      "duration_seconds": 6.1755659,
+      "log_file": "logs/gos-graph-rich-club-harness.log",
+      "timestamp": "2026-07-08T07:53:49.8947701-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-scale-free-harness",
+      "exit_code": 0,
+      "duration_seconds": 4.7299177,
+      "log_file": "logs/gos-graph-scale-free-harness.log",
+      "timestamp": "2026-07-08T07:53:56.0710544-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-scc-harness",
+      "exit_code": 0,
+      "duration_seconds": 6.4077403,
+      "log_file": "logs/gos-graph-scc-harness.log",
+      "timestamp": "2026-07-08T07:54:00.8016294-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-shortest-harness",
+      "exit_code": 0,
+      "duration_seconds": 4.1130811,
+      "log_file": "logs/gos-graph-shortest-harness.log",
+      "timestamp": "2026-07-08T07:54:07.2105996-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-sim-harness",
+      "exit_code": 0,
+      "duration_seconds": 4.8573507,
+      "log_file": "logs/gos-graph-sim-harness.log",
+      "timestamp": "2026-07-08T07:54:11.3245138-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-small-world-harness",
+      "exit_code": 0,
+      "duration_seconds": 3.5185227,
+      "log_file": "logs/gos-graph-small-world-harness.log",
+      "timestamp": "2026-07-08T07:54:16.1824940-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-snapshot-harness",
+      "exit_code": 0,
+      "duration_seconds": 3.9457266,
+      "log_file": "logs/gos-graph-snapshot-harness.log",
+      "timestamp": "2026-07-08T07:54:19.7016242-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-spanning-harness",
+      "exit_code": 0,
+      "duration_seconds": 15.0410708,
+      "log_file": "logs/gos-graph-spanning-harness.log",
+      "timestamp": "2026-07-08T07:54:23.6483913-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-spectral-harness",
+      "exit_code": 0,
+      "duration_seconds": 9.6596312,
+      "log_file": "logs/gos-graph-spectral-harness.log",
+      "timestamp": "2026-07-08T07:54:38.6900577-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-summary-harness",
+      "exit_code": 0,
+      "duration_seconds": 5.5986359,
+      "log_file": "logs/gos-graph-summary-harness.log",
+      "timestamp": "2026-07-08T07:54:48.3504635-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-summary2-harness",
+      "exit_code": 0,
+      "duration_seconds": 5.0248193,
+      "log_file": "logs/gos-graph-summary2-harness.log",
+      "timestamp": "2026-07-08T07:54:53.9497572-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-topo-harness",
+      "exit_code": 0,
+      "duration_seconds": 3.4849331,
+      "log_file": "logs/gos-graph-topo-harness.log",
+      "timestamp": "2026-07-08T07:54:58.9751584-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-topo10-harness",
+      "exit_code": 0,
+      "duration_seconds": 3.1752518,
+      "log_file": "logs/gos-graph-topo10-harness.log",
+      "timestamp": "2026-07-08T07:55:02.4606697-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-topo11-harness",
+      "exit_code": 0,
+      "duration_seconds": 0.5834765,
+      "log_file": "logs/gos-graph-topo11-harness.log",
+      "timestamp": "2026-07-08T07:55:05.6364407-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-topo12-harness",
+      "exit_code": 0,
+      "duration_seconds": 0.6428065,
+      "log_file": "logs/gos-graph-topo12-harness.log",
+      "timestamp": "2026-07-08T07:55:06.2204422-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-topo13-harness",
+      "exit_code": 0,
+      "duration_seconds": 0.545862,
+      "log_file": "logs/gos-graph-topo13-harness.log",
+      "timestamp": "2026-07-08T07:55:06.8638494-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-topo2-harness",
+      "exit_code": 0,
+      "duration_seconds": 3.9972927,
+      "log_file": "logs/gos-graph-topo2-harness.log",
+      "timestamp": "2026-07-08T07:55:07.4102902-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-topo3-harness",
+      "exit_code": 0,
+      "duration_seconds": 3.6148305,
+      "log_file": "logs/gos-graph-topo3-harness.log",
+      "timestamp": "2026-07-08T07:55:11.4081770-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-topo4-harness",
+      "exit_code": 0,
+      "duration_seconds": 0.6030442,
+      "log_file": "logs/gos-graph-topo4-harness.log",
+      "timestamp": "2026-07-08T07:55:15.0238357-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-topo5-harness",
+      "exit_code": 0,
+      "duration_seconds": 3.8380323,
+      "log_file": "logs/gos-graph-topo5-harness.log",
+      "timestamp": "2026-07-08T07:55:15.6273910-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-topo6-harness",
+      "exit_code": 0,
+      "duration_seconds": 3.2559385,
+      "log_file": "logs/gos-graph-topo6-harness.log",
+      "timestamp": "2026-07-08T07:55:19.4659682-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-topo7-harness",
+      "exit_code": 0,
+      "duration_seconds": 3.2156882,
+      "log_file": "logs/gos-graph-topo7-harness.log",
+      "timestamp": "2026-07-08T07:55:22.7230828-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-topo8-harness",
+      "exit_code": 0,
+      "duration_seconds": 3.5057178,
+      "log_file": "logs/gos-graph-topo8-harness.log",
+      "timestamp": "2026-07-08T07:55:25.9398609-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-topo9-harness",
+      "exit_code": 0,
+      "duration_seconds": 4.2936208,
+      "log_file": "logs/gos-graph-topo9-harness.log",
+      "timestamp": "2026-07-08T07:55:29.4476224-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-toposort-harness",
+      "exit_code": 0,
+      "duration_seconds": 3.7872219,
+      "log_file": "logs/gos-graph-toposort-harness.log",
+      "timestamp": "2026-07-08T07:55:33.7423509-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-transitivity-harness",
+      "exit_code": 0,
+      "duration_seconds": 3.5991385,
+      "log_file": "logs/gos-graph-transitivity-harness.log",
+      "timestamp": "2026-07-08T07:55:37.5302411-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-truss-harness",
+      "exit_code": 0,
+      "duration_seconds": 3.9879526,
+      "log_file": "logs/gos-graph-truss-harness.log",
+      "timestamp": "2026-07-08T07:55:41.1302344-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-vc-harness",
+      "exit_code": 0,
+      "duration_seconds": 3.8829678,
+      "log_file": "logs/gos-graph-vc-harness.log",
+      "timestamp": "2026-07-08T07:55:45.1189699-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-vconn-harness",
+      "exit_code": 0,
+      "duration_seconds": 6.4176369,
+      "log_file": "logs/gos-graph-vconn-harness.log",
+      "timestamp": "2026-07-08T07:55:49.0025801-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-wiener-harness",
+      "exit_code": 0,
+      "duration_seconds": 3.6965211,
+      "log_file": "logs/gos-graph-wiener-harness.log",
+      "timestamp": "2026-07-08T07:55:55.4210885-04:00"
+    },
+    {
+      "status": "PASS",
+      "name": "gos-graph-zagreb-harness",
+      "exit_code": 0,
+      "duration_seconds": 3.8244288,
+      "log_file": "logs/gos-graph-zagreb-harness.log",
+      "timestamp": "2026-07-08T07:55:59.1184700-04:00"
+    }
+  ],
+  "summary": {
+    "passed": 89,
+    "retried": 0,
+    "failed": 0
+  },
+  "timestamp": "2026-07-08_074400",
+  "total": 89,
+  "filter": "graph"
+}
