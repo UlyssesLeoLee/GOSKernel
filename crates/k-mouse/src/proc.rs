@@ -18,8 +18,13 @@ pub unsafe fn process(ctx: *mut ExecutorContext, input: super::pre::Input) -> Op
         super::pre::Input::FlushMotion => {
             flush_motion(ctx)
         }
-        super::pre::Input::PacketByte(byte) => {
-            accumulate_byte(ctx, byte)
+        super::pre::Input::PacketBytes => {
+            // Apply every queued packet, but redraw the pointer only once.
+            let mut latest = None;
+            while let Some(byte) = gos_hal::i8042::MOUSE.pop() {
+                latest = accumulate_byte(ctx, byte).or(latest);
+            }
+            latest
         }
     }
 }
@@ -71,8 +76,8 @@ fn accumulate_byte(ctx: *mut ExecutorContext, byte: u8) -> Option<Output> {
             let p2 = super::PACKET2.load(Ordering::Relaxed);
 
             if (p0 & 0x08) != 0 && (p0 & 0xC0) == 0 {
-                super::PENDING_DX.fetch_add((p1 as i8) as i32, Ordering::Relaxed);
-                super::PENDING_DY.fetch_add((p2 as i8) as i32, Ordering::Relaxed);
+                super::PENDING_DX.fetch_add(delta(p1, p0 & 0x10 != 0), Ordering::Relaxed);
+                super::PENDING_DY.fetch_add(delta(p2, p0 & 0x20 != 0), Ordering::Relaxed);
                 super::PENDING_BUTTONS.store(p0 & 0x07, Ordering::Relaxed);
 
                 let dx = super::PENDING_DX.swap(0, Ordering::Relaxed);
@@ -88,6 +93,12 @@ fn accumulate_byte(ctx: *mut ExecutorContext, byte: u8) -> Option<Output> {
             None
         }
     }
+}
+
+/// PS/2 deltas are 9-bit: the sign lives in the first packet byte.  Reading the
+/// data byte alone as `i8` would reverse any movement beyond +127 or -128.
+pub fn delta(low: u8, negative: bool) -> i32 {
+    low as i32 - if negative { 256 } else { 0 }
 }
 
 fn apply_delta(state: &mut super::MouseState, dx: i32, dy: i32, buttons: u8) {

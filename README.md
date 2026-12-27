@@ -4,7 +4,7 @@ GOS is a graph-native operating system kernel for x86_64 bare metal.
 
 The current system model is:
 
-- `hypervisor` performs minimal bootstrap only
+- `gos-kernel` performs minimal bootstrap only
 - builtin graph boot registers the runtime-visible node and edge graph
 - `gos-supervisor` owns the long-lived system service cycle
 - nodes, edges, vectors, capabilities, `mount`, and `use` are public execution concepts
@@ -13,7 +13,7 @@ The repository is no longer documented as a loader-first or procedure-first kern
 
 ## Current Architecture
 
-- `hypervisor`
+- `gos-kernel`
   - enables CPU/platform prerequisites
   - initializes `gos-hal` vector and metadata spaces
   - installs builtin supervisor module descriptors
@@ -62,18 +62,18 @@ See:
 Prerequisites:
 
 - Rust nightly with `rust-src` and `llvm-tools-preview`
-- `cargo bootimage`
-- QEMU
 - PowerShell 7
+- Windows: the optional feature "Windows Hypervisor Platform"; Linux: access to `/dev/kvm`
 
-Run the development VM:
+Build the kernel and boot it (no QEMU needed):
 
 ```powershell
 pwsh -File .\run.ps1
 ```
 
-Or boot without QEMU, on the hypervisor built into Windows or Linux: see
-[tools/gos-vm](./tools/gos-vm/README.md).
+On Linux, or for a single self-contained executable, see
+[tools/gos-vm](./tools/gos-vm/README.md). Graph metrics such as `graph pagerank` are
+not in the default kernel; build with `--features analytics` to include them.
 
 Run governance checks only:
 
@@ -86,6 +86,7 @@ Direct verification:
 ```powershell
 pwsh -File .\tools\verify-graph-architecture.ps1
 cargo check -p gos-kernel
+cd xtask; cargo run -- test; cargo run -- lint
 ```
 
 ## Bare-Metal Install

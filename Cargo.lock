@@ -62,6 +62,13 @@ name = "gos-gfx-protocol"
 version = "0.1.0"
 
 [[package]]
+name = "gos-graph-analytics"
+version = "0.2.0"
+dependencies = [
+ "gos-protocol",
+]
+
+[[package]]
 name = "gos-hal"
 version = "0.2.0"
 dependencies = [
@@ -117,7 +124,6 @@ dependencies = [
  "k-pit",
  "k-pmm",
  "k-ps2",
- "k-rast",
  "k-serial",
  "k-shell",
  "k-vga",
@@ -170,6 +176,7 @@ name = "gos-runtime"
 version = "0.2.0"
 dependencies = [
  "gos-cypher-mut",
+ "gos-graph-analytics",
  "gos-journal",
  "gos-protocol",
  "spin",

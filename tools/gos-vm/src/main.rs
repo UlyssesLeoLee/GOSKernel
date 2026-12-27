@@ -22,7 +22,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use machine::Machine;
 use uart::Uart;
@@ -40,6 +40,7 @@ usage: gos-vm [options]
   --headless         no window; COM1 still goes to standard output
   --until TEXT       headless: succeed once COM1 prints TEXT
   --timeout SECONDS  headless: fail if still running after this long
+  --type TEXT        headless: type TEXT, all at once, after the first frame
   --screenshot FILE  headless: save the screen as PPM when --until matches
 ";
 
@@ -54,6 +55,7 @@ struct Options {
     headless: bool,
     until: Option<String>,
     timeout: Option<Duration>,
+    type_text: Option<String>,
     screenshot: Option<PathBuf>,
 }
 
@@ -66,6 +68,7 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Option<Options>, String> 
         headless: cfg!(not(feature = "gui")),
         until: None,
         timeout: None,
+        type_text: None,
         screenshot: None,
     };
     let mut args = args;
@@ -82,6 +85,7 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Option<Options>, String> 
             "--headless" => o.headless = true,
             "--until" => o.until = Some(value()?),
             "--timeout" => o.timeout = Some(Duration::from_secs(number(&arg, value()?)?)),
+            "--type" => o.type_text = Some(value()?),
             "--screenshot" => o.screenshot = Some(value()?.into()),
             "-h" | "--help" => return Ok(None),
             _ => return Err(format!("unknown option '{arg}'\n\n{USAGE}")),
@@ -91,8 +95,15 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Option<Options>, String> 
     if !(64..=3072).contains(&o.memory_mib) {
         return Err("--memory must be between 64 and 3072".into());
     }
-    if !o.headless && (o.until.is_some() || o.timeout.is_some() || o.screenshot.is_some()) {
-        return Err("--until, --timeout and --screenshot need --headless".into());
+    let test_only = o.until.is_some()
+        || o.timeout.is_some()
+        || o.type_text.is_some()
+        || o.screenshot.is_some();
+    if !o.headless && test_only {
+        return Err("--until, --timeout, --type and --screenshot need --headless".into());
+    }
+    if let Some(c) = o.type_text.iter().flat_map(|t| t.chars()).find(|&c| ps2::make_code(c).is_none()) {
+        return Err(format!("--type: only a-z, 0-9 and space are supported, not {c:?}"));
     }
     if o.screenshot.is_some() && o.until.is_none() {
         return Err("--screenshot needs --until".into());
@@ -118,7 +129,30 @@ fn kernel_image(path: Option<&Path>) -> Result<Vec<u8>, String> {
     }
 }
 
+/// Printed by the kernel once its first frame is on screen.
+const FIRST_FRAME: &str = "LOOP #1 ";
+
+/// Finds a text in a byte stream, also across chunk boundaries.
+struct Matcher {
+    text: Vec<u8>,
+    tail: Vec<u8>,
+}
+
+impl Matcher {
+    fn new(text: &str) -> Self {
+        Matcher { text: text.as_bytes().to_vec(), tail: Vec::new() }
+    }
+
+    fn feed(&mut self, bytes: &[u8]) -> bool {
+        self.tail.extend_from_slice(bytes);
+        let found = self.tail.windows(self.text.len().max(1)).any(|w| w == self.text);
+        self.tail.drain(..self.tail.len().saturating_sub(self.text.len()));
+        found
+    }
+}
+
 enum Outcome {
+    FirstFrame,
     Matched,
     Stopped(String),
 }
@@ -128,19 +162,18 @@ fn run(o: Options) -> Result<(), String> {
     let (outcome, done) = mpsc::channel();
 
     let matched = outcome.clone();
-    let until = o.until.clone().map(String::into_bytes);
-    let mut tail = Vec::new();
+    let mut until = o.until.as_deref().map(Matcher::new);
+    let mut first_frame = o.type_text.as_ref().map(|_| Matcher::new(FIRST_FRAME));
     let com1 = Uart::with_sink(move |bytes| {
         let mut out = std::io::stdout().lock();
         let _ = out.write_all(bytes);
         let _ = out.flush();
-        if let Some(text) = &until {
-            tail.extend_from_slice(bytes);
-            if tail.windows(text.len().max(1)).any(|w| w == text) {
-                let _ = matched.send(Outcome::Matched);
-            }
-            // Keep just enough to match across two chunks.
-            tail.drain(..tail.len().saturating_sub(text.len()));
+        if first_frame.as_mut().is_some_and(|m| m.feed(bytes)) {
+            first_frame = None;
+            let _ = matched.send(Outcome::FirstFrame);
+        }
+        if until.as_mut().is_some_and(|m| m.feed(bytes)) {
+            let _ = matched.send(Outcome::Matched);
         }
     });
     let port = |addr: Option<SocketAddr>| match addr {
@@ -160,11 +193,25 @@ fn run(o: Options) -> Result<(), String> {
     let vm = vm::start(&kernel, memory, machine, move |reason| {
         let _ = outcome.send(Outcome::Stopped(reason));
     })?;
-    let result = match o.timeout {
-        Some(t) => done.recv_timeout(t).map_err(|_| format!("timed out after {}s", t.as_secs()))?,
-        None => done.recv().map_err(|e| e.to_string())?,
+    let deadline = o.timeout.map(|t| Instant::now() + t);
+    let next = || match deadline {
+        Some(d) => done
+            .recv_timeout(d.saturating_duration_since(Instant::now()))
+            .map_err(|_| "timed out".to_string()),
+        None => done.recv().map_err(|e| e.to_string()),
     };
+    let mut result = next()?;
+    if let Outcome::FirstFrame = result {
+        vm.input(|m| {
+            for make in o.type_text.iter().flat_map(|t| t.chars()).filter_map(ps2::make_code) {
+                m.key(&[make]);
+                m.key(&[make | 0x80]);
+            }
+        });
+        result = next()?;
+    }
     match result {
+        Outcome::FirstFrame => unreachable!("reported once"),
         Outcome::Matched => match &o.screenshot {
             Some(path) => screenshot(&vm, path),
             None => Ok(()),
@@ -230,11 +277,19 @@ mod tests {
     }
 
     #[test]
+    fn matcher_spans_chunks() {
+        let mut m = Matcher::new("LOOP #60 ");
+        assert!(!m.feed(b"LOOP #1 LOOP #6"));
+        assert!(m.feed(b"0 svc"));
+        assert!(!m.feed(b"=5us LOOP #600"));
+    }
+
+    #[test]
     fn option_validation() {
         let o = args("--headless --until ready --timeout 5 --com3 127.0.0.1:14445").unwrap().unwrap();
         assert_eq!(o.timeout, Some(Duration::from_secs(5)));
         assert_eq!(o.com3.unwrap().port(), 14445);
-        for bad in ["--memory 8", "--memory x", "--kernel", "--bogus", "--headless --screenshot a"] {
+        for bad in ["--memory 8", "--memory x", "--kernel", "--bogus", "--headless --screenshot a", "--headless --type é"] {
             assert!(args(bad).is_err(), "{bad}");
         }
         assert!(args("--help").unwrap().is_none());

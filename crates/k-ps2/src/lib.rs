@@ -49,8 +49,8 @@ static KEY_TAIL: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsi
 
 /// Push a decoded ASCII byte for desktop consumers (in addition to shell routing).
 ///
-/// Wraps in a critical section so the IRQ1 post::emit path and the main-loop
-/// inject_byte path cannot both reserve the same KEY_BUF slot.
+/// Both callers, post::emit and inject_byte, run on the main loop; the critical
+/// section only guards against a future caller in interrupt context.
 pub fn push_key(b: u8) {
     x86_64::instructions::interrupts::without_interrupts(|| {
         use core::sync::atomic::Ordering::Relaxed;
@@ -151,6 +151,13 @@ unsafe extern "C" fn ps2_on_event(
     let Some(input) = (unsafe { pre::prepare(event) }) else {
         return ExecStatus::Done;
     };
+    // A dispatch can route only one key.  If more scancodes are waiting, signal
+    // this node again: queue order keeps the keys in order, and the whole
+    // backlog still drains within the current pump.
+    if !gos_hal::i8042::KEYBOARD.is_empty() {
+        let irq = k_pic::InterruptIndex::Keyboard.as_u8();
+        let _ = gos_runtime::post_signal(NODE_VEC, Signal::Interrupt { irq });
+    }
     // ── Main processing: decode scancode through keyboard state machine ────────
     let state = unsafe { state_mut(ctx) };
     let Some(output) = proc::process(&mut state.keyboard, &input) else {

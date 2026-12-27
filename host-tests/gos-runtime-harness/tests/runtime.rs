@@ -1839,7 +1839,7 @@ fn preempt_flag_re_enqueues_instance_and_reports_yield() {
     static SHOULD_PREEMPT: AtomicBool = AtomicBool::new(false);
     static CLEAR_COUNT: AtomicU32 = AtomicU32::new(0);
 
-    unsafe extern "C" fn no_tick() {}
+    unsafe extern "C" fn no_charge(_id: NodeInstanceId, _ticks: u32) {}
     unsafe extern "C" fn check(_id: NodeInstanceId) -> bool {
         SHOULD_PREEMPT.load(AOrd::SeqCst)
     }
@@ -1852,7 +1852,7 @@ fn preempt_flag_re_enqueues_instance_and_reports_yield() {
     CLEAR_COUNT.store(0, AOrd::SeqCst);
 
     gos_runtime::install_scheduler(gos_runtime::Scheduler {
-        on_tick: no_tick,
+        charge_ticks: no_charge,
         should_preempt: check,
         clear_preempt: clear,
     });
@@ -3238,7 +3238,7 @@ fn rpc_echo_vector_returns_request_verbatim() {
 #[test]
 fn ready_queue_pops_highest_priority_first() {
     use gos_protocol::{
-        derive_node_id, EntryPolicy, ExecStatus, ExecutorContext, ExecutorId, NodeEvent, NodeExecutorVTable,
+        derive_node_id, EntryPolicy, ExecStatus, ExecutorContext, ExecutorId, NodeExecutorVTable,
         NodeSpec, PluginId, PluginManifest, RuntimeNodeType, VectorAddress, GOS_ABI_VERSION,
     };
     use std::sync::Mutex;
@@ -3656,4 +3656,104 @@ fn manifest_edges_well_formed_accepts_self_rooted_rejects_malformed() {
         vector_ref: None,
     }];
     assert!(!manifest_edges_well_formed(&manifest_with(FOREIGN_FROM)));
+}
+
+// Interrupt delivery: a slow frame may leave many interrupts behind one
+// dispatch.  None may be lost, and the interrupt path itself must not need a
+// lock the interrupted code could be holding.
+
+static IRQ_DISPATCHES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static IRQ_COUNTED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+const TEST_IRQ: u8 = 77;
+
+unsafe extern "C" fn counting_on_event(
+    _ctx: *mut ExecutorContext,
+    _event: *const NodeEvent,
+) -> ExecStatus {
+    use std::sync::atomic::Ordering::SeqCst;
+    IRQ_DISPATCHES.fetch_add(1, SeqCst);
+    IRQ_COUNTED.fetch_add(gos_runtime::take_irq_count(TEST_IRQ), SeqCst);
+    ExecStatus::Done
+}
+
+fn bind_test_node(
+    on_event: unsafe extern "C" fn(*mut ExecutorContext, *const NodeEvent) -> ExecStatus,
+) {
+    gos_runtime::reset();
+    gos_runtime::discover_plugin(TEST_MANIFEST).expect("discover");
+    gos_runtime::mark_plugin_loaded(TEST_PLUGIN_ID).expect("loaded");
+    gos_runtime::register_node(TEST_PLUGIN_ID, TEST_VECTOR, TEST_NODE_SPECS[0]).expect("node");
+    let vtable = NodeExecutorVTable {
+        executor_id: TEST_EXECUTOR,
+        on_init: None,
+        on_event: Some(on_event),
+        on_suspend: None,
+        on_resume: None,
+        on_teardown: None,
+        on_telemetry: None,
+    };
+    gos_runtime::bind_native_executor(TEST_VECTOR, vtable).expect("bind");
+}
+
+#[test]
+fn every_interrupt_is_counted_even_when_dispatches_coalesce() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    bind_test_node(counting_on_event);
+    gos_runtime::subscribe_irq(TEST_IRQ, TEST_VECTOR);
+    gos_runtime::set_irq_top_half(TEST_IRQ, gos_runtime::tick_pulse);
+    let (dispatches, counted) = (IRQ_DISPATCHES.load(SeqCst), IRQ_COUNTED.load(SeqCst));
+    let ticks = gos_runtime::pit_tick_count();
+
+    // One second of a 120 Hz timer against a 10 FPS main loop.
+    for _frame in 0..10 {
+        for _ in 0..12 {
+            gos_runtime::run_irq_top_half(TEST_IRQ);
+            gos_runtime::post_irq_signal(TEST_IRQ, Signal::Interrupt { irq: TEST_IRQ });
+        }
+        gos_runtime::pump();
+    }
+
+    assert_eq!(IRQ_COUNTED.load(SeqCst) - counted, 120);
+    assert_eq!(IRQ_DISPATCHES.load(SeqCst) - dispatches, 10, "still one dispatch per frame");
+    assert_eq!(gos_runtime::pit_tick_count() - ticks, 120);
+}
+
+#[test]
+fn ticks_during_a_dispatch_are_charged_to_that_instance() {
+    use gos_protocol::NodeInstanceId;
+    use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
+    static CHARGED: AtomicU32 = AtomicU32::new(0);
+
+    // Stands in for a callback that runs long enough for five timer interrupts.
+    unsafe extern "C" fn slow_on_event(
+        _ctx: *mut ExecutorContext,
+        _event: *const NodeEvent,
+    ) -> ExecStatus {
+        for _ in 0..5 {
+            gos_runtime::tick_pulse();
+        }
+        ExecStatus::Done
+    }
+    unsafe extern "C" fn charge(id: NodeInstanceId, ticks: u32) {
+        assert_eq!(id, NodeInstanceId::new(98));
+        CHARGED.fetch_add(ticks, SeqCst);
+    }
+    unsafe extern "C" fn never(_id: NodeInstanceId) -> bool {
+        false
+    }
+    unsafe extern "C" fn no_clear(_id: NodeInstanceId) {}
+
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    bind_test_node(slow_on_event);
+    gos_runtime::bind_plugin_instance(TEST_PLUGIN_ID, NodeInstanceId::new(98));
+    gos_runtime::install_scheduler(gos_runtime::Scheduler {
+        charge_ticks: charge,
+        should_preempt: never,
+        clear_preempt: no_clear,
+    });
+
+    gos_runtime::tick_pulse(); // outside any dispatch: charged to nobody
+    gos_runtime::route_signal(TEST_VECTOR, Signal::Spawn { payload: 0 }).expect("route");
+    assert_eq!(CHARGED.load(SeqCst), 5);
 }

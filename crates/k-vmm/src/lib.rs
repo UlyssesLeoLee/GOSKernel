@@ -306,6 +306,26 @@ unsafe fn unmap_window(root_table_phys: u64, virt_base: u64, byte_len: u64) -> R
     Ok(())
 }
 
+/// Page flag that maps memory write-combining: consecutive writes leave the CPU
+/// as whole 64-byte bursts instead of one bus transaction each.  For
+/// framebuffers, which are written in bulk and never read.
+///
+/// The PAT has no write-combining entry at reset.  Entry 1 (selected by the PWT
+/// bit alone, write-through by default) is redefined for it; nothing else in the
+/// kernel maps with that bit, so no existing mapping changes type.
+pub fn enable_write_combining() -> PageTableFlags {
+    use x86_64::registers::model_specific::Msr;
+    const IA32_PAT: u32 = 0x277;
+    const WRITE_COMBINING: u64 = 0x01;
+    let mut pat = Msr::new(IA32_PAT);
+    // SAFETY: every x86_64 CPU has the PAT, and only the unused entry changes.
+    unsafe {
+        let value = (pat.read() & !0xFF00) | WRITE_COMBINING << 8;
+        pat.write(value);
+    }
+    PageTableFlags::WRITE_THROUGH
+}
+
 /// # Safety
 /// `page` must not already be mapped; `frame` must be a freshly allocated
 /// physical frame not aliased elsewhere.

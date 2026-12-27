@@ -124,6 +124,10 @@ pub unsafe extern "C" fn gos_trap_normalizer(frame: *mut TrapFrame) {
     let buf_token: u64 = slot as u64;
     let event = HardwareEvent::from_trap(frame, buf_token, rdtsc());
 
+    // Before the EOI, so a device cannot raise its line again until the top
+    // half has emptied it.
+    gos_runtime::run_irq_top_half(event.vector);
+
     if is_cpu_fault(frame.vector) {
         // Phase B.4.3: attribute the fault to the currently-dispatching
         // instance and let the supervisor's fault policy decide what to
@@ -203,7 +207,15 @@ global_asm!(
     "push r14",
     "push r15",
     "mov rdi, rsp",
+    // The Rust handler is compiled with SSE and overwrites xmm registers that
+    // the interrupted code (the software renderer above all) is using.  RSP is
+    // 16-byte aligned here: the CPU aligns it, then 22 qwords are pushed.
+    "sub rsp, 512",
+    "fxsave64 [rsp]",
+    "cld",
     "call rust_trap_handler",
+    "fxrstor64 [rsp]",
+    "add rsp, 512",
     "pop r15",
     "pop r14",
     "pop r13",

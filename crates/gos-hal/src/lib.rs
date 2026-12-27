@@ -4,3 +4,4 @@ pub mod vaddr;
 pub mod meta;
 pub mod ngr;
 pub mod phys;
+pub mod i8042;

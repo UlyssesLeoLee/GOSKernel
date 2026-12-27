@@ -23,6 +23,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "gos-graph-analytics"
+version = "0.2.0"
+dependencies = [
+ "gos-protocol",
+]
+
+[[package]]
 name = "gos-graph-shortest-harness"
 version = "0.1.0"
 dependencies = [
@@ -64,6 +71,7 @@ name = "gos-runtime"
 version = "0.2.0"
 dependencies = [
  "gos-cypher-mut",
+ "gos-graph-analytics",
  "gos-journal",
  "gos-protocol",
  "spin",

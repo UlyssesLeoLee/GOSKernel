@@ -4,6 +4,8 @@ mod pre;
 mod proc;
 mod post;
 
+pub use proc::delta;
+
 // ============================================================
 // GOS KERNEL TOPOLOGY — k-mouse
 // This Cypher script documents the plugin's place in the kernel graph.
@@ -73,8 +75,8 @@ pub static MOTION_BTN: AtomicU8 = AtomicU8::new(0);
 
 /// Drain accumulated pointer motion since the last call: (dx, dy, buttons).
 ///
-/// Wraps in a critical section so IRQ12 cannot split a single PS/2 packet
-/// across two frames (dx from packet N, dy/buttons from packet N+1).
+/// Packets are applied by the node's own dispatch, on the same main loop as the
+/// callers, so a packet cannot be split across two frames.
 pub fn take_motion() -> (i32, i32, u8) {
     x86_64::instructions::interrupts::without_interrupts(|| {
         use core::sync::atomic::Ordering::Relaxed;
@@ -269,7 +271,9 @@ unsafe extern "C" fn mouse_on_init(ctx: *mut ExecutorContext) -> ExecStatus {
         );
     }
 
-    init_ps2_mouse();
+    // The replies to these commands are polled for.  With interrupts on, the
+    // i8042 top half would take them first.
+    x86_64::instructions::interrupts::without_interrupts(init_ps2_mouse);
     let sink = sink_from_ctx(ctx);
     let state = unsafe { state_mut(ctx) };
     push_pointer_state(&sink, state);

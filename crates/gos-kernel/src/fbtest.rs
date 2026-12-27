@@ -105,6 +105,9 @@ const PAL_RGB: [(f32, f32, f32); 4] = [
 const PAL_CONTRAST: [usize; 4] = [1, 0, 3, 2];
 const PAL_NAME: [&str; 4] = ["RED", "WHITE", "CYAN", "GOLD"];
 
+const SETTLE_FRAMES: u8 = 3;
+const SPIN_RAD_PER_TICK: f32 = 0.05 / 120.0;
+
 // ── Info popup ──────────────────────────────────────────────────────────────
 const POP_W: i32 = 224;
 const POP_H: i32 = 130;
@@ -134,6 +137,9 @@ const RED_U32: u32 = 0x00db_1c21;
 const WHITE_U32: u32 = 0x00ed_edf2;
 
 static FB:   SyncUnsafe<[u32; PIXELS]>  = SyncUnsafe::new([0u32;   PIXELS]);
+/// Copy of what the LFB currently shows, in ordinary cached memory.  Reading the
+/// LFB itself back would be far slower than the redraw it saves.
+static SHOWN: SyncUnsafe<[u32; PIXELS]> = SyncUnsafe::new([0u32; PIXELS]);
 static ZB:   SyncUnsafe<[f32; PIXELS]>  = SyncUnsafe::new([0.0f32; PIXELS]);
 
 struct Desktop {
@@ -200,6 +206,9 @@ struct Desktop {
     corner_hover: u8,
     // PIT tick at which auto-spin last advanced (ensures spin rate = PIT Hz, not render Hz).
     last_spin_tick: u64,
+    /// Frames still to draw after the last change.  Hover and pick use the
+    /// previous frame's projection, so one extra frame settles them.
+    settle: u8,
 }
 
 static DESK: SyncUnsafe<Desktop> = SyncUnsafe::new(Desktop {
@@ -245,6 +254,7 @@ static DESK: SyncUnsafe<Desktop> = SyncUnsafe::new(Desktop {
     gizmo_drag: 0,
     corner_hover: 0,
     last_spin_tick: 0,
+    settle: SETTLE_FRAMES,
 });
 
 #[inline(always)]
@@ -312,7 +322,8 @@ fn setup_framebuffer() -> Option<*mut u32> {
     dispi_write(0x4, 0x0041);
     let bytes = (PIXELS * 4) as u64;
     let pages = bytes.div_ceil(0x1000);
-    let flags = PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::NO_CACHE;
+    let flags =
+        PageTableFlags::PRESENT | PageTableFlags::WRITABLE | k_vmm::enable_write_combining();
     let mut i = 0u64;
     while i < pages {
         let page = Page::<Size4KiB>::containing_address(VirtAddr::new(FB_VIRT_BASE + i * 0x1000));
@@ -1511,6 +1522,56 @@ fn in_console_ball(d: &Desktop, x: f32, y: f32) -> bool {
     dx * dx + dy * dy <= d.console_ball_sr * d.console_ball_sr
 }
 
+/// Copy the parts of `frame` that differ from `shown` to the framebuffer, one
+/// 64-byte line at a time, and return the number of bytes sent.
+///
+/// Writing the framebuffer is by far the most expensive step of a frame (41 of
+/// 43 ms measured under KVM), while comparing cached memory is cheap and most
+/// of the screen is background that never changes.  A whole line is always
+/// written so the CPU can send it as a single write-combined burst.
+///
+/// # Safety
+/// `lfb` must be 16-byte aligned and valid for `PIXELS` writes.
+unsafe fn present(
+    frame: &[u32; PIXELS],
+    shown: &mut [u32; PIXELS],
+    lfb: *mut u32,
+    everything: bool,
+) -> usize {
+    use core::arch::x86_64::{
+        __m128i, _mm_and_si128, _mm_cmpeq_epi32, _mm_loadu_si128, _mm_movemask_epi8, _mm_sfence,
+        _mm_storeu_si128, _mm_stream_si128,
+    };
+    const LINE: usize = 16; // pixels
+    const { assert!(PIXELS % LINE == 0) };
+    let mut sent = 0;
+    for start in (0..PIXELS).step_by(LINE) {
+        // SAFETY: `start + LINE <= PIXELS`, the length of all three buffers.
+        unsafe {
+            let new = frame.as_ptr().add(start) as *const __m128i;
+            let old = shown.as_mut_ptr().add(start) as *mut __m128i;
+            let line = [0, 1, 2, 3].map(|i| _mm_loadu_si128(new.add(i)));
+            let same = |i: usize| _mm_cmpeq_epi32(line[i], _mm_loadu_si128(old.add(i)));
+            let all = _mm_and_si128(
+                _mm_and_si128(same(0), same(1)),
+                _mm_and_si128(same(2), same(3)),
+            );
+            if _mm_movemask_epi8(all) == 0xFFFF && !everything {
+                continue;
+            }
+            let out = lfb.add(start) as *mut __m128i;
+            for (i, &pixels) in line.iter().enumerate() {
+                _mm_storeu_si128(old.add(i), pixels);
+                _mm_stream_si128(out.add(i), pixels);
+            }
+        }
+        sent += LINE * 4;
+    }
+    // SAFETY: SSE is always available on x86_64.
+    unsafe { _mm_sfence() }; // make the frame visible before the next one starts
+    sent
+}
+
 /// Render one frame: handle pointer input (cursor / left-drag orbit / right-click
 /// console), keyboard (taskbar command buffer), draw the scene + taskbar + cursor,
 /// and blit to the LFB. Reads only k-mouse / k-ps2 atomics — never touches RUNTIME.
@@ -1521,7 +1582,9 @@ pub fn render_frame() {
     d.cur_y = (d.cur_y - mdy as f32 * MOUSE_SENSITIVITY).clamp(0.0, (H - 1) as f32);
 
     // ── Keyboard: command buffer + Escape closes console / popup ─────────────
+    let mut any_key = false;
     while let Some(k) = k_ps2::take_key() {
+        any_key = true;
         match k {
             0x08 => { if d.cmd_len > 0 { d.cmd_len -= 1; } }
             0x0A | 0x0D => run_cmd(d),
@@ -1623,7 +1686,20 @@ pub fn render_frame() {
         d.gizmo_drag = 0;
     }
 
+    let input = any_key || mdx != 0 || mdy != 0 || btn != 0 || d.prev_btn != 0;
     d.prev_btn = btn;
+
+    // An open popup stops the auto-spin, so without input nothing can move.
+    // (The console mirrors live VGA text and always has to be redrawn.)
+    let still = d.popup_vis && !d.console;
+    if input || !still {
+        d.settle = SETTLE_FRAMES;
+    } else if d.settle == 0 {
+        d.last_spin_tick = k_pit::get_ticks() as u64;
+        return;
+    } else {
+        d.settle -= 1;
+    }
 
     let fb = unsafe { FB.get_mut() };
     if d.console {
@@ -1646,13 +1722,13 @@ pub fn render_frame() {
                 }
             }
         } else if !d.popup_vis {
-            // Gate auto-spin on PIT ticks so the spin rate is frame-rate independent.
-            // PIT runs at 120 Hz → spin = 0.003 × 120 ≈ 0.36 rad/s regardless of FPS.
+            // Advance by elapsed PIT ticks so the spin rate does not depend on the
+            // frame rate: 0.05 rad/s, the pace seen when frames took ~55 ms.
+            // The cap keeps the view from jumping after a long stall.
             let ct = k_pit::get_ticks() as u64;
-            if ct != d.last_spin_tick {
-                d.last_spin_tick = ct;
-                d.yaw += 0.003;
-            }
+            let elapsed = ct.wrapping_sub(d.last_spin_tick).min(30);
+            d.last_spin_tick = ct;
+            d.yaw += SPIN_RAD_PER_TICK * elapsed as f32;
         }
 
         let cyw = libm::cosf(d.yaw);
@@ -1760,41 +1836,30 @@ pub fn render_frame() {
         draw_popup(fb, d);
 
         // Log section timings every 60 frames.
-        // wrapping_sub avoids debug-mode panic if RDTSC skips (can happen with WHPX exits).
-        // Divide by 3000 → microseconds at ~3 GHz.
         if d.frame % 60 == 59 {
             let t_end = unsafe { core::arch::x86_64::_rdtsc() };
             crate::raw_serial_println(format_args!(
                 "PERF fill={}us rope={}us sphere={}us ring={}us ui={}us",
-                t_rope.wrapping_sub(t_fill)   / 3_000,
-                t_sphere.wrapping_sub(t_rope)  / 3_000,
-                t_ring.wrapping_sub(t_sphere)  / 3_000,
-                t_ui.wrapping_sub(t_ring)      / 3_000,
-                t_end.wrapping_sub(t_ui)       / 3_000,
+                crate::clock::micros(t_rope.wrapping_sub(t_fill)),
+                crate::clock::micros(t_sphere.wrapping_sub(t_rope)),
+                crate::clock::micros(t_ring.wrapping_sub(t_sphere)),
+                crate::clock::micros(t_ui.wrapping_sub(t_ring)),
+                crate::clock::micros(t_end.wrapping_sub(t_ui)),
             ));
         }
     }
     draw_cursor(fb, d.cur_x as i32, d.cur_y as i32);
     let t_blit0 = unsafe { core::arch::x86_64::_rdtsc() };
-    if d.lfb != 0 {
-        // Non-temporal blit: _mm_stream_si128 (MOVNTDQ) writes 16 bytes at a time.
-        unsafe {
-            use core::arch::x86_64::{__m128i, _mm_loadu_si128, _mm_stream_si128, _mm_sfence};
-            let dst = d.lfb as *mut __m128i;
-            let src = fb.as_ptr() as *const __m128i;
-            let count = PIXELS / 4; // 4 pixels = 16 bytes = one _mm_stream_si128
-            let mut i = 0usize;
-            while i < count {
-                _mm_stream_si128(dst.add(i), _mm_loadu_si128(src.add(i)));
-                i += 1;
-            }
-            _mm_sfence(); // ensure all NT stores are visible before next frame
-        }
-    }
+    let sent = if d.lfb != 0 {
+        let shown = unsafe { SHOWN.get_mut() };
+        unsafe { present(fb, shown, d.lfb as *mut u32, d.frame == 0) }
+    } else {
+        0
+    };
     let t_blit1 = unsafe { core::arch::x86_64::_rdtsc() };
     d.frame += 1;
     if d.frame % 60 == 0 {
-        crate::raw_serial_println(format_args!("FBF {} blit={}us",
-            d.frame, t_blit1.wrapping_sub(t_blit0) / 3_000));
+        crate::raw_serial_println(format_args!("FBF {} sent={}KB blit={}us",
+            d.frame, sent / 1024, crate::clock::micros(t_blit1.wrapping_sub(t_blit0))));
     }
 }

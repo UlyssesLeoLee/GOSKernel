@@ -2060,17 +2060,10 @@ impl Supervisor {
         ))
     }
 
-    /// Phase E.1: tick handler.  Decrements the active instance's
+    /// Phase E.1: charge a finished dispatch against the instance's
     /// time-slice budget; when it hits zero, set `preempt_requested`
-    /// so the runtime re-enqueues the instance after its current
-    /// callback returns.
-    fn on_tick(&mut self) {
-        let Some(instance_id) = gos_runtime::dispatching_instance() else {
-            return;
-        };
-        if instance_id == NodeInstanceId::ZERO {
-            return;
-        }
+    /// so the runtime re-enqueues the instance behind its peers.
+    fn charge_ticks(&mut self, instance_id: NodeInstanceId, ticks: u32) {
         let Ok(slot) = self.find_instance_slot(instance_id) else {
             return;
         };
@@ -2079,11 +2072,11 @@ impl Supervisor {
             return;
         }
         let remaining = self.instances[slot].time_slice_remaining;
-        if remaining <= 1 {
+        if remaining <= ticks {
             self.instances[slot].time_slice_remaining = 0;
             self.instances[slot].preempt_requested = true;
         } else {
-            self.instances[slot].time_slice_remaining = remaining - 1;
+            self.instances[slot].time_slice_remaining = remaining - ticks;
         }
     }
 
@@ -2746,17 +2739,17 @@ pub fn bootstrap(boot_payload: u64) {
         enter: trampoline_enter,
         leave: trampoline_leave,
     });
-    // Phase E.1: install the preemption scheduler so the PIT tick path
-    // can ask the supervisor "should this instance yield now?".
+    // Phase E.1: install the preemption scheduler so the runtime can charge
+    // each dispatch and ask "should this instance yield now?".
     gos_runtime::install_scheduler(gos_runtime::Scheduler {
-        on_tick: scheduler_on_tick,
+        charge_ticks: scheduler_charge_ticks,
         should_preempt: scheduler_should_preempt,
         clear_preempt: scheduler_clear_preempt,
     });
 }
 
-unsafe extern "C" fn scheduler_on_tick() {
-    SUPERVISOR.lock().on_tick();
+unsafe extern "C" fn scheduler_charge_ticks(instance_id: NodeInstanceId, ticks: u32) {
+    SUPERVISOR.lock().charge_ticks(instance_id, ticks);
 }
 
 unsafe extern "C" fn scheduler_should_preempt(instance_id: NodeInstanceId) -> bool {

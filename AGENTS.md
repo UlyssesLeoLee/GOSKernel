@@ -22,7 +22,7 @@ mutation:
 
 Constraints from those docs that are easy to violate by accident:
 
-- `hypervisor::kernel_main` only does minimal bring-up, then delegates to
+- `gos-kernel`'s `kernel_main` only does minimal bring-up, then delegates to
   `gos_supervisor::service_system_cycle()`. Don't reintroduce
   `gos_loader::load_bundle`, a direct `gos_runtime::pump`, or hand-rolled
   `post_signal` startup ordering.
@@ -45,12 +45,17 @@ Constraints from those docs that are easy to violate by accident:
 
 ## 2. Repo layout
 
-- `crates/hypervisor` — boot entry (`kernel_main`); the only place allowed
+- `crates/gos-kernel` — boot entry (`kernel_main`); the only place allowed
   to do imperative bring-up. Everything after bring-up is steady-state.
 - `crates/gos-*` — graph runtime/protocol/supervisor core: `gos-runtime`,
   `gos-protocol`, `gos-supervisor`, `gos-cypher-mut`, `gos-loader`,
   `gos-hal`, `gos-journal`, `gos-vfs`, `gos-sign`, `gos-verify`,
   `gos-cluster`, `gos-ai-bridge`.
+- `crates/gos-graph-analytics` — graph metrics, computed on a topology copy with no
+  runtime lock held. **Off in the kernel by default** (`cargo build -p gos-kernel
+  --features analytics` adds it and its shell commands), on in host harnesses. Kernel
+  crates must depend on `gos-runtime` with `default-features = false`; `gos-kernel`
+  has a compile-time assert. The `graph_topo_indicesN` family is frozen: add no more.
 - `crates/k-*` — kernel-tier drivers/services: gdt/idt/pic/pit/ps2/vga/
   serial/cpuid/net/mouse/heap/pmm/vmm, plus shell/chat/ime/cypher/ai/
   vk-host/cuda-host/nim/fat32/panic/core. `k-pit`, `k-ps2`, `k-idt`,
@@ -84,7 +89,7 @@ Constraints from those docs that are easy to violate by accident:
 ## 3. Build, run, check
 
 ```powershell
-./run.ps1                  # governance check -> cargo run -p gos-kernel --release -> QEMU
+./run.ps1                  # governance check -> release kernel build -> tools/gos-vm (no QEMU)
 ./run.ps1 -SkipGovernance  # skip the graph-architecture gate (debugging only)
 ./run.ps1 -ValidateOnly    # just run the governance check, no build/launch
 ./run.ps1 -Clean           # cargo clean first (full rebuild)
@@ -92,6 +97,10 @@ Constraints from those docs that are easy to violate by accident:
 pwsh -File ./tools/verify-graph-architecture.ps1   # the governance gate; CI runs this too
 cargo check -p gos-kernel
 cargo check -p k-shell
+
+cd xtask
+cargo run -- test [filter]   # every host-tests/*-harness, in parallel (CI runs this)
+cargo run -- lint            # rustc warnings are errors, with and without analytics
 ```
 
 `run.ps1` builds `--release`: the in-guest desktop is a CPU software
@@ -99,12 +108,21 @@ rasterizer, and the `dev` profile runs it at ~5.8 FPS (visible mouse
 stutter) vs ~18-19 FPS in `--release`, for only ~1s extra incremental-build
 cost.
 
-`run.ps1` kills any stale `qemu-system-x86_64.exe` holding the disk image
-before relaunching (`Stop-StaleGosQemu`). Do the same before starting your
-own QEMU instance for testing — a leftover process holding the image will
-make the new one fail to boot.
+### Interrupts
+
+`service_system_cycle` runs with interrupts enabled, and one dispatch may stand for
+many interrupts. Therefore:
+
+- An ISR top half (`gos_runtime::set_irq_top_half`) may only use atomics. Taking any
+  lock there can deadlock against the code it interrupted.
+- A device that must be read per interrupt (e.g. port `0x60`) is read in its top half
+  into a lock-free ring (`gos_hal::i8042`); `on_event` drains the ring.
+- A node that counts interrupts uses `take_irq_count`, never its number of dispatches.
 
 ## 4. Empirical verification (QEMU + serial)
+
+CI boots the real kernel with `tools/gos-vm --headless` (`gos-vm.yml`); prefer that for
+new checks. The Python/QEMU scripts below predate it.
 
 QEMU's serial ports are bridged to the host:
 

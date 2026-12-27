@@ -406,7 +406,7 @@ fn refresh_gpu_state(state: &mut GpuState) {
     state.pci_command = pci_enable_device(&probe);
     state.stage = STAGE_PCI_ENABLED;
 
-    let (mmio_bar, io_bar) = parse_pci_bars(probe.bus, probe.slot, probe.function);
+    let (mmio_bar, io_bar) = (probe.mmio_bar, probe.io_bar);
     state.mmio_bar = mmio_bar;
     state.io_bar = io_bar;
     state.stage = STAGE_BAR_READY;
@@ -498,7 +498,7 @@ unsafe extern "C" fn gpu_on_init(ctx: *mut ExecutorContext) -> ExecStatus {
 }
 
 unsafe extern "C" fn gpu_on_event(ctx: *mut ExecutorContext, event: *const NodeEvent) -> ExecStatus {
-    let Some(input) = (unsafe { pre::prepare(event) }) else { return ExecStatus::Done; };
+    let Some(input) = pre::prepare(event) else { return ExecStatus::Done; };
     let Some(output) = (unsafe { proc::process(ctx, input) }) else { return ExecStatus::Done; };
     unsafe { post::emit(ctx, output) }
 }

@@ -1,9 +1,8 @@
 name: Weekly Auto-Optimization
 
 on:
-  schedule:
-    - cron: '0 2 * * 1'   # Monday 02:00 UTC
-    - cron: '0 2 * * 6'   # Saturday 02:00 UTC
+  # The schedule is off: all 31 scheduled runs failed, because the action in
+  # this mode does not support schedule events and no API key was configured.
   workflow_dispatch:        # Manual trigger for testing
 
 jobs:
@@ -22,7 +21,7 @@ jobs:
       - name: Install Nightly Rust toolchain
         uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: nightly
+          toolchain: nightly-2026-04-02
           components: rust-src, llvm-tools-preview, rustfmt, clippy
 
       - name: Run Claude Code Auto-Optimization
@@ -33,7 +32,7 @@ jobs:
           branch_prefix: auto-optimize
           direct_prompt: |
             You are an automated code optimizer for GOSKernel — a graph-native x86_64 bare-metal OS kernel
-            written in Rust (nightly). The workspace has 37 crates under `crates/` including the hypervisor,
+            written in Rust (nightly). The workspace has 37 crates under `crates/` including gos-kernel,
             runtime, supervisor, HAL, graph plugins (k-shell, k-cypher, k-ai, k-net, k-vga, etc.), and support
             libraries.
 
@@ -76,7 +75,7 @@ jobs:
             - Only modify code you have actually read and understood
             - Do NOT change the public API surface or inter-crate interfaces without strong justification
             - Do NOT modify `Cargo.lock`, CI workflow files, or the custom target JSON
-            - All changes must compile — run `cargo check --target x86_64-gos-kernel.json -p hypervisor`
+            - All changes must compile — run `cargo check --target x86_64-gos-kernel.json -p gos-kernel`
               if the target JSON is available, otherwise run `cargo check -p gos-protocol` and similar
               host-compilable crates to validate your changes
             - Keep the PR diff focused and reviewable (< 400 lines changed)

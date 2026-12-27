@@ -9,6 +9,6 @@ gos-hal = { path = "../gos-hal" }
 k-net = { path = "../k-net" }
 gos-ai-bridge = { path = "../gos-ai-bridge" }
 gos-cypher-mut = { path = "../gos-cypher-mut" }
-gos-runtime = { path = "../gos-runtime" }
+gos-runtime = { path = "../gos-runtime", default-features = false }
 gos-supervisor = { path = "../gos-supervisor", default-features = false }
 

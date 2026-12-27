@@ -2031,6 +2031,21 @@ fn idt_load_hook(_ctx: &mut BootContext) {
         k_pic::InterruptIndex::Mouse.as_u8(),
         k_mouse::NODE_VEC,
     );
+
+    // Work that cannot wait for the next frame.  The nodes above still own the
+    // interrupts and do all the interpretation.
+    gos_runtime::set_irq_top_half(
+        k_pic::InterruptIndex::Timer.as_u8(),
+        gos_runtime::tick_pulse,
+    );
+    gos_runtime::set_irq_top_half(
+        k_pic::InterruptIndex::Keyboard.as_u8(),
+        gos_hal::i8042::top_half,
+    );
+    gos_runtime::set_irq_top_half(
+        k_pic::InterruptIndex::Mouse.as_u8(),
+        gos_hal::i8042::top_half,
+    );
 }
 
 /// Phase G.1: synchronously bring up the kernel-tier drivers (GDT, IDT,

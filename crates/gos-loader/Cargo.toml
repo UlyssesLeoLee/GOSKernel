@@ -5,5 +5,5 @@ edition = "2021"
 
 [dependencies]
 gos-protocol = { path = "../gos-protocol" }
-gos-runtime = { path = "../gos-runtime" }
+gos-runtime = { path = "../gos-runtime", default-features = false }
 gos-vfs = { path = "../gos-vfs" }

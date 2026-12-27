@@ -22,6 +22,18 @@ const CFG_KBD_IRQ: u8 = 0x01;
 const CFG_MOUSE_IRQ: u8 = 0x02;
 const CFG_MOUSE_OFF: u8 = 0x20;
 
+/// Set 1 make code for the characters `--type` accepts.
+pub fn make_code(c: char) -> Option<u8> {
+    const ROWS: [(&str, u8); 5] = [
+        ("1234567890", 0x02),
+        ("qwertyuiop", 0x10),
+        ("asdfghjkl", 0x1E),
+        ("zxcvbnm", 0x2C),
+        (" ", 0x39),
+    ];
+    ROWS.iter().find_map(|&(row, first)| row.find(c).map(|i| first + i as u8))
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Source {
     Controller,
