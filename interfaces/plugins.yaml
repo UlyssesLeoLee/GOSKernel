@@ -306,6 +306,38 @@ plugins:
     permissions: []
     edges: []
 
+  - plugin_id: K_DESK
+    name: k-desk
+    version: 1
+    node_type: Service
+    sub_domain: Service
+    entry_policy: OnDemand
+    exports: []
+    imports: []
+    depends_on:
+      - K_HEAP
+      - K_PS2
+      - K_MOUSE
+      - K_IME
+      - K_SHELL
+    permissions:
+      - { kind: PortIo, arg0: "0x1F0", arg1: "0x1F7" }
+      - { kind: PortIo, arg0: "0x70", arg1: "0x71" }
+      - { kind: GraphRead, arg0: 0, arg1: 0 }
+      - { kind: GraphWrite, arg0: 0, arg1: 0 }
+    edges: []
+    nodes:
+      - local_key: scene.view
+        vector: "6.11.0.0"
+      - local_key: input.focus
+        vector: "6.11.1.0"
+      - local_key: files.store
+        vector: "6.11.2.0"
+      - local_key: editor.entry
+        vector: "6.11.3.0"
+      - local_key: disk.volume
+        vector: "6.11.4.0"
+
   # ── Layer 5 — AI orchestration / CUDA ─────────────────────────────
 
   - plugin_id: K_AI

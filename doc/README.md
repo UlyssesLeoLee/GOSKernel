@@ -1,92 +1,44 @@
 # GOS 文档索引
 
-> 按日系软件工程生命周期分层：项目管理 → 需求定义 → 基本设计 → 详细设计 → 实施计划 → 测试验证 → 运维维护  
-> 每个阶段提供 Markdown 原文 + Excel 结构化版本（中文）
+| 项目 | 内容 |
+|---|---|
+| 文档编号 | GOS-DOC-00-00 |
+| 所属阶段 | 全阶段（文档体系索引） |
+| 版本 / 状态 | v2.1 / 现行 |
+| 作成 / 审核 / 批准 | GOS 核心团队 |
+| 基线日期 | 2026-06-30 |
+| 最终更新 | 2026-11-19 |
 
-**文档管理规范**：本次优化起，各阶段核心 Markdown 文档统一在标题下方附带文档管理票（文档编号 / 版本 / 状态 / 作成・审核・批准 / 变更履历），Excel 文档统一附带「文档管理」首页 sheet。硬化日志系列（06_运维维护/hardening/）作为历史记录，其内容不回溯改写事实，仅做归位与中文化；`doc/` 根目录保留的同名旧文件是硬化当时的原始存档，不做删除，仅供追溯对照。
+**变更履历**
 
-**本轮优化摘要（2026-07-30）**：
-
-- 硬化日志系列自上一轮（2026-07-29，索引截至 V3.125）以来已持续推进至 **V3.128**（V3.126~V3.128 共 3 次硬化迭代），下表已补齐全部条目
-- V3.126 已于源仓库正确归档于 `06_运维维护/hardening/`（规范中文，V3.125 完成后的同步提交所致），本轮核对内容无需改动
-- **[新发现并处理]** V3.127 硬化日志原稿误存于仓库 `docs/hardening/v3.127-NENNAACTC-NHENNAACTC-NBGGSO.md`——注意路径为 **`docs/`**（复数），与本文档体系使用的 **`doc/`**（单数）为两个不同目录，且文件命名（`v3.127-NENNAACTC-...md`）不符合 `HARDENING_LOG_YYYY-MM-DD_V3.NNN.md` 规范。内容本身已是规范中文，无需翻译。本轮已原样转录归位至 [06_运维维护/hardening/HARDENING_LOG_2026-07-29_V3.127.md](06_运维维护/hardening/HARDENING_LOG_2026-07-29_V3.127.md)，原文件保留并补充跳转说明，不做删除
-- **[新发现，采用新方法处理]** V3.128 在仓库中无任何归档记录（既无 `doc/` 也无 `docs/` 下的 markdown 文件，仅有源码提交 `bdb3b27 feat(v3.128)`），按此前惯例应与 V3.66/V3.102/V3.110/V3.111/V3.113 一样标注「文件缺失」。本轮尝试了更进一步的方法：直接依据源码实现（`crates/gos-runtime/src/lib.rs::graph_topo_indices117_inner`）与测试套件（`host-tests/gos-graph-topo117-harness/tests/graph_topo117.rs`）**重建**硬化日志正文（定义、算法位运算分解、10 项测试用例表、K₂ 精确值推导），格式对齐既有模板，见 [06_运维维护/hardening/HARDENING_LOG_2026-07-29_V3.128.md](06_运维维护/hardening/HARDENING_LOG_2026-07-29_V3.128.md)。文中已在开头以引用块如实标注「本篇为重建，非原始作者手写」，不冒充原始归档。此方法理论上可回填此前 5 处已知缺口，受限于本轮篇幅仅试点 1 项，其余留待下一轮
-- [GRAPH_CLI_COMMANDS_zh.md](03_详细设计/GRAPH_CLI_COMMANDS_zh.md)（v1.10 → v1.11）§十五补齐 topo116（V3.127）、topo117（V3.128）两组指数，更新表格与累计口径（2251 项测试、L4 占用至 204）
-- [GOS_ARCH_v2.md](02_基本设计/GOS_ARCH_v2.md)（v2.9 → v2.10）§5.1 补充 topo115~117 概述并同步累计 host tests 至约 2251；**顺带修正**变更履历表中 v2.8/v2.9 两行此前的日期顺序颠倒（v2.9/2026-07-29 曾排在 v2.8/2026-07-21 之前）
-- 核查 `doc/` 根目录及新建文件，确认本轮无新增孤儿文件遗留
-- 标记本轮新发现的待跟进缺口：见文末「待跟进事项」
-
-**上一轮优化摘要（2026-07-29，存档）**：
-
-- 硬化日志系列自上一轮（2026-07-21，索引截至 V3.106）以来已持续推进至 **V3.125**（V3.107~V3.125 共 19 次硬化迭代，其中 **V3.110、V3.111、V3.113 三版本文件缺失**——在 `06_运维维护/hardening/` 与 `doc/` 根目录均未找到实体文件），下表已补齐全部可核实的索引条目
-- 逐篇核对新增的 16 篇实体硬化日志（V3.107/108/109/112/114~125）的语言与内容，**全部已是规范中文**（含标准的「摘要 / 新增拓扑指数定义 / 实现细节 / K₂ 解析验证 / 测试结果」结构化格式），本轮无需翻译，仅做索引与交叉引用补齐
-- 核查 `doc/` 根目录，确认此前散落的 V3.116、V3.119、V3.121、V3.122 等硬化日志的根目录副本均已是指向 `06_运维维护/hardening/` 权威版本的归位存根（非未处理孤儿），本轮无新增孤儿文件需要归档
-- **处理上一轮标记的高优先级待跟进事项**：[GRAPH_CLI_COMMANDS_zh.md](03_详细设计/GRAPH_CLI_COMMANDS_zh.md)（v1.8 → v1.9，并补记此前遗漏登记的 v1.8 变更履历行）对照硬化日志补齐 V3.105~V3.125 新增的 Neighborhood S-variant 拓扑指数命令族 `graph topo94`~`graph topo114`（21 组、63 个指数），扩展 §十五表格与统计口径
-- [GOS_ARCH_v2.md](02_基本设计/GOS_ARCH_v2.md)（v2.8 → v2.9）§5.1 补充上述命令族概述，指向 GRAPH_CLI_COMMANDS_zh.md §十五为权威口径；累计 host tests 由约 2021 更新为约 2221
-- **解除上一轮「待核实」阻塞项**：V3.66（topo55）、V3.102（topo91）两篇硬化日志文件缺失，此前仅推测为「归档遗漏」；本轮实际执行 `git log --all --oneline --diff-filter=A` 等命令核实源码仓库提交历史，确认这两个版本号均存在对应的 `feat(vX.XXX)` 提交（代码与 10 项 harness 测试均已合入主线），但从未出现对应的 `docs(vX.XXX)` 归档提交——即硬化日志 markdown 文件本身从未被创建，属一次性文档编写遗漏，非归档丢失、误删除或代码缺失。本轮新发现的 V3.110（topo99）、V3.111（topo100）、V3.113（topo102）三处缺口经同一方法核实，结论相同，一并登记
-- **新发现一处口径小瑕疵，已如实标注、未擅自修正**：V3.117（topo106）硬化日志摘要与「测试结果」两处均自述「宿主测试套件累计：2131 → 2141」，与 V3.116（topo105）自述的累计终值完全相同（按 +10 递增规律应为 2141 → 2151）；经核对 V3.118（topo107）自述的起始基数确认为 2141（即真实累计在 V3.117 时已达到 2151，V3.118 起才在自述文本中恢复正确基数），可判定纯属 V3.117 落款时的复制遗漏，未影响后续版本真实计数
-- 标记本轮新发现的待跟进缺口：见文末「待跟进事项」
-
-**上一轮优化摘要（2026-07-21，存档）**：
-
-- 硬化日志系列自上一轮（2026-07-19，索引截至 V3.65）以来已持续推进至 **V3.104**（V3.66~V3.104 共 39 次硬化迭代，其中 **V3.66、V3.102 两版本文件缺失**——在 `06_运维维护/hardening/` 与 `doc/` 根目录均未找到实体文件，仅能从相邻版本的交叉引用中还原其内容，本轮如实记录该缺口，不做内容臆造），下表已补齐全部可核实的索引条目
-- 扫描全部 37 篇实体新硬化日志的 CJK 字符密度，发现 **16 篇为纯英文**（V3.77/78/84/85/86/87/88/89/90/93/94/95/97/98/99/100），本轮已逐篇核对源码引用与测试数据后翻译为中文，不改动版本号/文件路径/函数名/测试名/测试计数
-- **处理上一轮标记的高优先级待跟进事项**：[GRAPH_CLI_COMMANDS_zh.md](03_详细设计/GRAPH_CLI_COMMANDS_zh.md)（v1.7 → v1.8）对照硬化日志补齐 V3.66~V3.104 新增的 Neighborhood S-variant 拓扑指数命令族 `graph topo55`~`graph topo93`（39 组、117 个指数），新增 §十五完整索引，原 §十五/§十六 顺延为 §十六/§十七
-- [GOS_ARCH_v2.md](02_基本设计/GOS_ARCH_v2.md)（v2.7 → v2.8）§5.1 补充上述命令族概述，指向 GRAPH_CLI_COMMANDS_zh.md §十五 作为权威口径；累计 host tests 由 1623 更新为约 2021
-- V3.66~V3.104 区间新增的核心内容是 Neighborhood S-variant 拓扑指数族由 30 次幂顶点/边幂次推进至 67 次幂（依次跨越 triacontic 尾段 → tetracontic 段 → pentacontic 段 → hexacontic 段前 8 个），Sombor 变体 α 由 46 推进至 122（命名法历经第2轮单字母复用、第3轮双字母 "AA"~"AZ"、第4轮双字母 "BA"~"BJ" 三次进位），全部译名并纳入索引
-- **新发现两处口径缺陷，本轮均如实标注、未擅自修正**：① V3.66（topo55）、V3.102（topo91）硬化日志文件缺失（详见上文）；② V3.100（topo89）硬化日志自述"宿主测试总数 1963（此前 1953）"，与 V3.99（topo88）自述的累计总数 1963 矛盾（两者不能同时成立，差 10 项，疑似记录笔误）——已在 V3.100 中文译文与 GRAPH_CLI_COMMANDS_zh.md §十五中加注说明
-- 标记本轮新发现的待跟进缺口：见文末「待跟进事项」
-
-**上一轮优化摘要（2026-07-19，存档）**：
-
-- 硬化日志系列自上一轮（2026-07-15，索引截至 V3.30）以来已持续推进至 **V3.65**（累计 35 篇新增硬化记录，涵盖 V3.31~V3.65），下表已补齐全部缺口索引条目
-- 扫描全部 35 篇新增硬化日志的 CJK 字符密度，发现 12 篇为纯英文（V3.35/36/38/39/40/41/42/47/48/49/50/51），本轮已逐篇核对源码与测试数据后翻译为中文，不改动版本号/文件路径/函数名/测试名/测试计数
-- 发现 2 篇硬化日志（V3.60、V3.63）滞留于 `doc/` 根目录且从未归位至 `06_运维维护/hardening/`——本轮已核对内容（原为纯中文，无需翻译）后归档，根目录原文件补充跳转说明
-- **处理上一轮标记的高优先级待跟进事项**：[GRAPH_CLI_COMMANDS_zh.md](03_详细设计/GRAPH_CLI_COMMANDS_zh.md)（v1.6 → v1.7）对照源码及硬化日志补齐 V3.31~V3.65 新增的 Neighborhood S-variant 拓扑指数命令族 `graph topo20`~`graph topo54`（35 组、105 个指数），新增 §十四，原 §十四/§十五顺延为 §十五/§十六
-- [GOS_ARCH_v2.md](02_基本设计/GOS_ARCH_v2.md)（v2.5 → v2.6）§5.1 补充上述命令族概述，指向 GRAPH_CLI_COMMANDS_zh.md §十四 作为权威口径；累计 host tests 由约 1273 更新为 1623
-- V3.31~V3.65 区间新增的核心内容是 Neighborhood S-variant 拓扑指数族的持续扩展：自 topo18（V3.29，邻域 Zagreb 指数 NM₁/NM₂/GA₂）起，将「邻域度和 S(v) = Σ_{w∈N(v)} deg(w)」代入 §13.2 已有的经典/拓扑指数公式，衍生出 Sombor 变体、顶点幂次序列（S²~S¹⁴）、边幂次序列等 35 组新指数，全部译名并纳入索引
-- 标记本轮新发现的待跟进缺口：见文末「待跟进事项」
-
-**上一轮优化摘要（2026-07-15，存档）**：
-
-- 硬化日志系列自上一轮（2026-07-03，索引截至 V2.65）以来已持续推进至 **V3.30**（累计 65 篇新增硬化记录，涵盖 V2.66~V3.30），下表已补齐全部缺口索引条目
-- 发现 5 篇硬化日志（V3.16 / V3.17 / V3.20 / V3.21 / V3.23）此前只散落在 `doc/` 根目录且为英文，从未归位至 `06_运维维护/hardening/`——本轮已逐篇核对源码与测试数据后翻译为中文并归位，原根目录英文存档保留但补充跳转说明指向中文版
-- 发现 3 篇硬化日志（V3.04、V3.28、V3.29）虽已正确归位于 `06_运维维护/hardening/`，但内容仍为纯英文，与「硬化日志统一中文化」规范矛盾——本轮已就地中文化，不改动版本号/文件路径/函数名/测试名/测试计数
-- 扫描全部 126 篇硬化日志的 CJK 字符密度后，另发现 3 篇纯英文遗漏（V3.10、V3.11、V3.27），本轮一并中文化，共计翻译 11 篇
-- V2.66~V3.30 区间新增的核心内容是**拓扑指数命令族的大规模扩展**：从 `graph topo`（V3.12，SC/GA/AZI）到 `graph topo19`（V3.30，反向 Wiener/RCW/终端 Wiener），累计 19 组、60 余个分子图拓扑描述符（Zagreb 系、Randić 系、距离系 Wiener/Szeged/Harary、离心率系、传输量系、补图指数等），全部译名并纳入索引
-- 标记本轮新发现的待跟进缺口：见文末「待跟进事项」
-
-**上一轮优化摘要（2026-07-03，存档）**：
-
-- 硬化日志系列存在中文化缺口：V2.43~V2.49、V2.51~V2.54 共 11 篇此前以英文写入 `06_运维维护/hardening/`，与文档管理规范「硬化日志统一中文化」矛盾。本轮已逐篇核对源码与测试数据后改写为纯中文版，仅译语言，不改动版本号 / 文件路径 / 函数名 / 测试名 / 测试计数等既成事实
-- V2.50、V2.55~V2.65 共 12 篇已核对：V2.50 本轮撰写时即为纯中文，无需改动；V2.55~V2.65 共 11 篇为中英双语格式（中文段落在前、英文复述在后），中文内容完整可读，本轮判定满足「中文书写」要求，保留双语格式供代码/API 交叉核对，未做删改
-- 下表补齐此前遗漏的 V2.43~V2.65 硬化日志索引条目（此前索引仅收录至 V2.42）
-- [GRAPH_CLI_COMMANDS_zh.md](03_详细设计/GRAPH_CLI_COMMANDS_zh.md) 对照 `k-shell` 源码补齐 V2.43~V2.65 新增的图论分析命令族（PageRank/HITS/community/spanning/color/mst/shortest/flow/between/attractor）与属性存储/图健康度命令族（node attr/pal/density/clustering/transitivity/kcore/assortativity）
-- [GOS_ARCH_v2.md](02_基本设计/GOS_ARCH_v2.md)（v2.2 → v2.3）更新 §5.1 图论/图健康命令族概述，指向 GRAPH_CLI_COMMANDS_zh.md 作为权威口径
-- 核对 [implementation_plan_v0_1_zh.md](04_实施计划/implementation_plan_v0_1_zh.md)、[task_v0_1_zh.md](04_实施计划/task_v0_1_zh.md) 与最新硬化进度（V2.65，623 host tests）的一致性
-- 上一轮遗留的「V2.42 硬化日志格式统一」「doc/ 根目录旧文件跳转提示」两项待跟进事项已处理，见下文
-- 标记本轮新发现的待跟进缺口：见文末「待跟进事项」
-
-**再上一轮优化摘要（2026-07-02，存档）**：
-
-- 硬化日志系列存在大面积中文化缺口：V2.16~V2.18、V2.21~V2.33、V2.35~V2.41 共 23 篇此前以英文写入 `06_运维维护/hardening/`，与文档管理规范「硬化日志统一中文化」矛盾。本轮已逐篇核对源码与测试数据后中文化，仅译语言，不改动版本号 / 文件路径 / 函数名 / 测试名 / 测试计数等既成事实
-- 发现 V2.15（`stat <vec>` 单节点详情命令）硬化日志此前只停留在 `doc/` 根目录（英文），从未归位至 `06_运维维护/hardening/`，本轮已补建中文版 [hardening/HARDENING_LOG_2026-07-01_V2.15.md](06_运维维护/hardening/HARDENING_LOG_2026-07-01_V2.15.md)
-- [GRAPH_CLI_COMMANDS_zh.md](03_详细设计/GRAPH_CLI_COMMANDS_zh.md)（v1.2 → v1.3）对照 `k-shell` 源码补齐 V2.16~V2.42 新增的 `graph topo`/`graph health`/`plugins`/`kill`/`resume`/`node info`/`node trace`/`node log`/`uname`/`watch` 及 `graph path`/`cycles`/`toposort`/`scc`/`condensation`/`reachable`/`bipartite`/`degree`/`centrality`/`closeness`/`eccentricity`/`katz` 图论分析命令族（新增 §八「进程与拓扑运维扩展」、§九「图论分析命令族」）
-- 下表补齐此前遗漏的 V2.15~V2.42 硬化日志索引条目（此前索引仅收录至 V2.19，且中间跳过 V2.15~V2.18）
-- 标记本轮新发现的待跟进缺口：见文末「待跟进事项」
-
-**更早轮次优化摘要（2026-07-01，存档）**：
-
-- 修正 [implementation_plan_v0_1_zh.md](04_实施计划/implementation_plan_v0_1_zh.md)、[task_v0_1_zh.md](04_实施计划/task_v0_1_zh.md) 与 [GOS_ARCH_v2.md](02_基本设计/GOS_ARCH_v2.md) 之间关于 Phase A/B 完成状态的口径矛盾
-- [GITHUB_DESCRIPTION_020.md](00_项目管理/GITHUB_DESCRIPTION_020.md) 由英文全文改写为中文，并修正 `gos-loader` 定位与 crate 数量（25 → 39）
-- [GRAPH_CLI_COMMANDS_zh.md](03_详细设计/GRAPH_CLI_COMMANDS_zh.md) 对照 `k-shell` 源码补齐 V2.8~V2.14 新增的 `nodes`/`edges`/`graph diff`/`journal`/`metrics export`/`boot verify`/`proc` 命令族
-- 散落在 `doc/` 根目录的 `HARDENING_LOG_2026-07-01_V2.14.md`（英文）已中文化并归位至 [06_运维维护/hardening/](06_运维维护/hardening/)，原文件保留跳转说明，不做破坏性删除
-- 修复 [GOS测试报告书.xlsx](05_测试验证/GOS测试报告书.xlsx) 中 `Boot序列详单!B15` 因文本以 `=` 起始被误判为公式导致的错误单元格
-- 标记两处待跟进的文档缺口：`GOS_ARCH_v2.md` 未逐一说明的 14 个 V2 新增 crate；ADR-004 引用但未归档的 ADR-002/ADR-003
+| 版本 | 日期 | 变更内容 | 作成者 |
+|---|---|---|---|
+| v2.0 | 2026-11-18 | 索引结构重构：移除文档内嵌的逐轮优化摘要、履历式作业记录与最终更新段（逐字迁入 [CHANGELOG_文档优化历程.md](CHANGELOG_文档优化历程.md)）；本索引保留目的、管理规则、文档体系、各阶段文档一览与未决事项；硬化日志索引改为折叠区块。各文档条目与正文未作改动 | GOS 核心团队 |
+| v2.1 | 2026-11-19 | 定期核对：WIKI 架构决策索引 ADR-002 / ADR-003 行订正为现状；WIKI「创建链接」笔记补全（原为空文件）；第 5 节新增 ISSUE-11（ADR-005 票面与正文状态块不一致，需用户判断）。正式文档正文未改动 | GOS 核心团队 |
 
 ---
 
-## 00 · 项目管理
+## 1 · 目的与适用范围
+
+本索引收录 `doc/` 下全部文档，按日系软件工程生命周期分为 00〜06 阶段。同一主题通常同时提供 Markdown 正文与 Excel 结构化版本（中文），两者对应关系见各阶段文档一览。
+
+## 2 · 文档管理规则
+
+- 阶段核心文档在标题下方附文档管理票（文档编号 / 版本 / 状态 / 作成・审核・批准 / 最终更新），并附变更履历。
+- 变更履历每条只记录该版的变更要点；核查过程、轮次摘要等作业记录不写入产品文档，归档于 [CHANGELOG_文档优化历程.md](CHANGELOG_文档优化历程.md)。
+- 06_运维维护/hardening 为历史记录，事实不回溯改写；勘误以追加注记的方式处理。
+- `doc/` 根目录残留的 ADR 文件多为指向 03_详细设计 正文的跳转存根，原路径保留，便于旧链接追溯。
+- 标注「需用户判断」的事项超出文档优化的授权范围，未经用户决定不做修改（见第 5 节）。
+
+## 3 · 文档体系
+
+00 项目管理 → 01 需求定义 → 02 基本设计 → 03 详细设计 → 04 实施计划 → 05 测试验证 → 06 运维维护
+
+ADR 归入 03 阶段，硬化日志与运维笔记归入 06 阶段。
+
+## 4 · 各阶段文档一览
+
+### 4.1 00 · 项目管理
 
 | 文件 | 格式 | 内容 |
 |------|------|------|
@@ -97,7 +49,7 @@
 
 ---
 
-## 01 · 需求定义
+### 4.2 01 · 需求定义
 
 | 文件 | 格式 | 内容 |
 |------|------|------|
@@ -106,42 +58,58 @@
 
 ---
 
-## 02 · 基本设计
+### 4.3 02 · 基本设计
 
 | 文件 | 格式 | 内容 |
 |------|------|------|
-| [GOS_ARCH_v2.md](02_基本设计/GOS_ARCH_v2.md) | MD | **主线架构文档** — 系统全景 + 路线图（已完成 vs 未完成明确区分） |
+| [GOS_ARCH_v2.md](02_基本设计/GOS_ARCH_v2.md) | MD | **主线架构文档** — 系统全景 + 路线图（已完成 vs 未完成明确区分）；§4.4 收录 workspace 全部 47 个 crate 职责（2026-09-24 补齐） |
 | [design_v0_1_master_zh.md](02_基本设计/design_v0_1_master_zh.md) | MD | 工作区设计总览 — 模块划分 / 边代数 / 向量寻址空间 |
 | [GRAPH_NATIVE_SCHEDULING_zh.md](02_基本设计/GRAPH_NATIVE_SCHEDULING_zh.md) | MD | 图原生执行模型 — CPU 上下文切换映射为纯 graph mutation |
-| [GOS基本设计书.xlsx](02_基本设计/GOS基本设计书.xlsx) | **XLSX** | 模块职责表 / 启动序列 7 步骤 / 边语义表（10 条边 × primitive 分解） |
+| [GOS基本设计书.xlsx](02_基本设计/GOS基本设计书.xlsx) | **XLSX** | 模块职责表（workspace 47 crate 全覆盖，2026-09-24 同步）/ 启动序列 7 步骤 / 边语义表（10 条边 × primitive 分解） |
 
 ---
 
-## 03 · 详细设计
+### 4.4 03 · 详细设计
 
 | 文件 | 格式 | 内容 |
 |------|------|------|
 | [ADR-001-edge-algebra-constitution.md](03_详细设计/ADR-001-edge-algebra-constitution.md) | MD | 边代数宪法 — 4 primitive + 4 属性，宪法级，批准后不可向后兼容修改 |
-| [ADR-004-mutation-visibility.md](03_详细设计/ADR-004-mutation-visibility.md) | MD | Cypher Mutation 可见性语义 — Epoch-Published 模型（已批准） |
+| [ADR-002-rewrite-engine.md](03_详细设计/ADR-002-rewrite-engine.md) | MD | 图重写引擎语义 — §六渲染模型已批准（B「图即场景」），其余条款仍为提案（本轮 2026-08-13 迁移至本模板） |
+| [ADR-004-mutation-visibility.md](03_详细设计/ADR-004-mutation-visibility.md) | MD | Cypher Mutation 可见性语义 — Epoch-Published 模型（已批准；2026-09-24 订正前置引用注记） |
+| [ADR-006-capability-graph-migration.md](03_详细设计/ADR-006-capability-graph-migration.md) | MD | capability 检查迁向 Grant 图查询 — 已选向并落地（影子验证层，本轮 2026-08-13 迁移至本模板） |
+| [ADR-007-display-hal-scope.md](03_详细设计/ADR-007-display-hal-scope.md) | MD | `gos-hal::display` trait 范围界定 — 已选向（本轮 2026-08-13 迁移至本模板） |
+| [ADR-008-cross-domain-grant-mapping.md](03_详细设计/ADR-008-cross-domain-grant-mapping.md) | MD | `NodeId`↔`VectorAddress` 跨域映射 — 已选向，部分待 B.4.6（本轮 2026-08-13 迁移至本模板） |
+| [ADR-009-f5-screenshot-scope.md](03_详细设计/ADR-009-f5-screenshot-scope.md) | MD | F.5 与截图落盘依赖范围 — 已选向（本轮 2026-08-13 迁移至本模板） |
+| [ADR-010-f5-persistent-storage-path.md](03_详细设计/ADR-010-f5-persistent-storage-path.md) | MD | F.5 落地路径 — 已选向并落地（本轮 2026-08-13 迁移至本模板） |
+| [ADR-011-hypervisor-rename-scope.md](03_详细设计/ADR-011-hypervisor-rename-scope.md) | MD | `crates/hypervisor` 改名范围 — 提案待选向（本轮 2026-08-13 迁移至本模板） |
+| [ADR-012-fast-path-node-tagging.md](03_详细设计/ADR-012-fast-path-node-tagging.md) | MD | Fast-path 标签节点 — 已选向并落地（本轮 2026-08-13 迁移至本模板） |
+| [ADR-013-real-hardware-display-mvp.md](03_详细设计/ADR-013-real-hardware-display-mvp.md) | MD | 真机显示 MVP — 已选向并部分落地（virtio-gpu 骨架；本轮 2026-08-13 迁移至本模板） |
+| [ADR-014-process-as-subgraph-compat-strategy.md](03_详细设计/ADR-014-process-as-subgraph-compat-strategy.md) | MD | 进程＝子图模型 + 兼容层策略 — 已选向 B（POSIX-native-first，本轮 2026-08-13 迁移至本模板） |
+| [ADR-015-abi-stability-versioning-policy.md](03_详细设计/ADR-015-abi-stability-versioning-policy.md) | MD | ABI 版本治理 — 已选向并落地（本轮 2026-08-13 迁移至本模板） |
+| [ADR-016-package-as-subgraph-format.md](03_详细设计/ADR-016-package-as-subgraph-format.md) | MD | gpm 包格式 — 已选向并部分落地（本轮 2026-08-13 迁移至本模板） |
+| [ADR-017-ai-principal-path-unification.md](03_详细设计/ADR-017-ai-principal-path-unification.md) | MD | AI principal 与通路统一 — 已选向并落地（本轮 2026-08-13 迁移至本模板） |
+| [ADR-018-bootloader-uefi-migration.md](03_详细设计/ADR-018-bootloader-uefi-migration.md) | MD | bootloader 0.9→0.11+ 迁移 — UEFI 真机启动第一步（已落地，2026-08-04；本轮 2026-08-11 迁移至本模板） |
+| [ADR-019-posix-process-graph-native-semantics.md](03_详细设计/ADR-019-posix-process-graph-native-semantics.md) | MD | POSIX 原生用户态进程 — fork/exec/信号图论原生语义（§五第 1-5 项、§四信号、第 6 项图层与 CoW 机制均已落地，两半尚待桥接；`Privilege::User` 门禁仍待开启；正文由源仓库提交持续同步维护，最新 2026-08-13） |
 | [PHASE_B4_DOMAIN_ISOLATION.md](03_详细设计/PHASE_B4_DOMAIN_ISOLATION.md) | MD | Phase B.4 地址空间隔离设计 — CR3 / 模块镜像隔离（B.4.1~B.4.6） |
 | [GRAPH_CLI_COMMANDS_zh.md](03_详细设计/GRAPH_CLI_COMMANDS_zh.md) | MD | k-shell CLI 完整指令手册（口径：仅记录已实现命令） |
 | [CYPHER_NODE_zh.md](03_详细设计/CYPHER_NODE_zh.md) | MD | K_CYPHER 节点手册 — Cypher v1 子集语法 / 权限模型 |
 | [NETWORK_NODE_zh.md](03_详细设计/NETWORK_NODE_zh.md) | MD | K_NET 网络节点说明 — QEMU 虚拟网卡接入与链路状态 API |
-| [GOS详细设计书.xlsx](03_详细设计/GOS详细设计书.xlsx) | **XLSX** | ADR 决策记录台账 / CLI 命令规格（37条）/ 节点规格表 / 地址空间隔离设计 |
+| [PHASE_I_GRAPHICS.md](03_详细设计/PHASE_I_GRAPHICS.md) | MD | Phase I 图形管线设计稿（Host-Bridged Vulkan，2026-05-17 起草）— 含独立"实施现状"追记：线 A host 端 wgpu 可视化、线 B 内核内软光栅 UI 均部分完成，测试工程化/真实 carrier 未启动（本轮 2026-08-24 从 `doc/` 根目录孤儿文档归位） |
+| [GOS详细设计书.xlsx](03_详细设计/GOS详细设计书.xlsx) | **XLSX** | ADR 决策记录台账（ADR-001~ADR-019 共 18 行，2026-08-14 补齐）/ CLI 命令规格（37条）/ 节点规格表 / 地址空间隔离设计 |
 
 ---
 
-## 04 · 实施计划
+### 4.5 04 · 实施计划
 
 | 文件 | 格式 | 内容 |
 |------|------|------|
 | [implementation_plan_v0_1_zh.md](04_实施计划/implementation_plan_v0_1_zh.md) | MD | 当前实施路线图 — Phase A/B/C 阶段目标 / 退出条件 |
 | [task_v0_1_zh.md](04_实施计划/task_v0_1_zh.md) | MD | 执行 Backlog — 已完成基线 + 待办任务清单 |
-| [GOS实施计划书.xlsx](04_实施计划/GOS实施计划书.xlsx) | **XLSX** | 阶段路线图（Phase A/B/C）/ 任务 Backlog（23 条任务 × 优先级 / 状态） |
+| [GOS实施计划书.xlsx](04_实施计划/GOS实施计划书.xlsx) | **XLSX** | 阶段路线图（Phase A/B/C/D）/ 任务 Backlog（44 条任务 × 优先级 / 状态，2026-09-24 同步至 V3.128 + Phase D） |
 
 ---
 
-## 05 · 测试验证
+### 4.6 05 · 测试验证
 
 | 文件 | 格式 | 内容 |
 |------|------|------|
@@ -150,12 +118,24 @@
 
 ---
 
-## 06 · 运维维护
+### 4.7 06 · 运维维护
 
 | 文件 | 格式 | 内容 |
 |------|------|------|
 | [INSTALL_BARE_METAL_zh.md](06_运维维护/INSTALL_BARE_METAL_zh.md) | MD | 裸机安装指南 — 无开发环境目标机器的完整安装路径 |
-| [GOS运维日志汇总.xlsx](06_运维维护/GOS运维日志汇总.xlsx) | **XLSX** | 硬化日志汇总表（V2.0~V2.14，15次）/ 裸机安装操作规程（7步骤） |
+| [ops-notes/OPS_MODULE_HEALTH.md](06_运维维护/ops-notes/OPS_MODULE_HEALTH.md) | MD | 模块健康与故障恢复 — `modules`/`restart <name>` 命令，故障策略状态机（本轮 2026-08-24 从 `doc/` 根目录孤儿文档归位） |
+| [ops-notes/OPS_MODULE_RESTART_HISTORY_RESET.md](06_运维维护/ops-notes/OPS_MODULE_RESTART_HISTORY_RESET.md) | MD | 模块重启计数清零 — `unfault <name>` 命令，对标 `systemctl reset-failed`（本轮 2026-08-24 归位） |
+| [ops-notes/OPS_MODULE_ABI_VERSION_GATE.md](06_运维维护/ops-notes/OPS_MODULE_ABI_VERSION_GATE.md) | MD | 模块 ABI 版本门禁 — `MODULE_ABI_VERSION` 轴校验（ADR-015 三轴之轴②）（本轮 2026-08-24 归位并中文化，原文为英文） |
+| [ops-notes/OPS_JOURNAL_PROTOCOL_VERSION_GATE.md](06_运维维护/ops-notes/OPS_JOURNAL_PROTOCOL_VERSION_GATE.md) | MD | Journal 控制平面协议版本门禁 — `CONTROL_PLANE_PROTOCOL_VERSION` 轴校验（ADR-015 三轴之轴③）（本轮 2026-08-24 归位并中文化，原文为英文） |
+| [ops-notes/OPS_SUPERVISOR_SNAPSHOT.md](06_运维维护/ops-notes/OPS_SUPERVISOR_SNAPSHOT.md) | MD | Supervisor 快照视图 — `sup`/`supervisor` 命令字段说明（本轮 2026-08-24 归位并中文化，原文为英文） |
+| [ops-notes/OPS_INSTANCE_RESOURCE_USAGE.md](06_运维维护/ops-notes/OPS_INSTANCE_RESOURCE_USAGE.md) | MD | 实例资源占用视图 — `resources`/`res` 命令，堆/GPU 配额快照（本轮 2026-08-24 从 `doc/` 根目录孤儿文档归位） |
+| [GOS运维日志汇总.xlsx](06_运维维护/GOS运维日志汇总.xlsx) | **XLSX** | 硬化日志汇总表（V2.0~V3.128，229次，2026-08-14 补齐）/ 裸机安装操作规程（7步骤） |
+
+<details>
+<summary>硬化日志索引（229 篇，点击展开）</summary>
+
+| 文件 | 格式 | 内容 |
+|------|------|------|
 | [hardening/HARDENING_LOG_2026-06-30.md](06_运维维护/hardening/HARDENING_LOG_2026-06-30.md) | MD | V2.0 — 消除全工作区 clippy 警告 |
 | [hardening/HARDENING_LOG_2026-06-30_V2.1.md](06_运维维护/hardening/HARDENING_LOG_2026-06-30_V2.1.md) | MD | V2.1 — MutationDispatcher 接入真实 runtime |
 | [hardening/HARDENING_LOG_2026-06-30_V2.2.md](06_运维维护/hardening/HARDENING_LOG_2026-06-30_V2.2.md) | MD | V2.2 — fault attribution audit 路径 + ADR-004 |
@@ -322,7 +302,7 @@
 | [hardening/HARDENING_LOG_2026-07-17_V3.63.md](06_运维维护/hardening/HARDENING_LOG_2026-07-17_V3.63.md) | MD | V3.63 — graph topo52 命令 + NHEXATC/NHHEXATC/NVSO 邻域指数 + 10 测试（本轮从 doc 根目录归位） |
 | [hardening/HARDENING_LOG_2026-07-17_V3.64.md](06_运维维护/hardening/HARDENING_LOG_2026-07-17_V3.64.md) | MD | V3.64 — graph topo53 命令 + NHEPTATC/NHHEPTATC/NXSO 邻域指数 + 10 测试 |
 | [hardening/HARDENING_LOG_2026-07-17_V3.65.md](06_运维维护/hardening/HARDENING_LOG_2026-07-17_V3.65.md) | MD | V3.65 — graph topo54 命令 + NOCTATC/NHOCTATC/NYSO 邻域指数 + 10 测试（累计 1623 host tests） |
-| *（V3.66 缺失）* | — | topo55 — NNONATC/NHNONATC/NZSO（α=46）邻域指数，仅见于 V3.67 等后续引用，文件未在仓库中找到 |
+| [hardening/HARDENING_LOG_2026-07-17_V3.66.md](06_运维维护/hardening/HARDENING_LOG_2026-07-17_V3.66.md) | MD | V3.66 — graph topo55 命令 + NNONATC/NHNONATC/NZSO（α=46）邻域指数 + 10 测试（本轮依据源码与测试套件重建，原文件从未归档） |
 | [hardening/HARDENING_LOG_2026-07-19_V3.67.md](06_运维维护/hardening/HARDENING_LOG_2026-07-19_V3.67.md) | MD | V3.67 — graph topo56 命令 + NTRIACTC/NHTRIACTC/NASO 邻域指数 + 10 测试 |
 | [hardening/HARDENING_LOG_2026-07-19_V3.68.md](06_运维维护/hardening/HARDENING_LOG_2026-07-19_V3.68.md) | MD | V3.68 — graph topo57 命令 + NHENTRIACTC/NHHENTRIACTC/NBSO 邻域指数 + 10 测试 |
 | [hardening/HARDENING_LOG_2026-07-19_V3.69.md](06_运维维护/hardening/HARDENING_LOG_2026-07-19_V3.69.md) | MD | V3.69 — graph topo58 命令 + NDOTRIACTC/NHDOTRIACTC/NAASO（双字母序列起点）邻域指数 + 10 测试 |
@@ -358,7 +338,7 @@
 | [hardening/HARDENING_LOG_2026-07-21_V3.99.md](06_运维维护/hardening/HARDENING_LOG_2026-07-21_V3.99.md) | MD | V3.99 — graph topo88 命令 + NHEXADYACTC/NHHEXADYACTC/NBESO 邻域指数 + 10 测试（累计 1963 host tests，本轮中文化） |
 | [hardening/HARDENING_LOG_2026-07-21_V3.100.md](06_运维维护/hardening/HARDENING_LOG_2026-07-21_V3.100.md) | MD | V3.100 — graph topo89 命令 + NHEXATRIACTC/NHHEXATRIACTC/NBFSO 邻域指数（首个三位数版本号里程碑）+ 10 测试（本轮中文化；自述累计 host tests 与 V3.99 存在 10 项口径矛盾，已如实标注） |
 | [hardening/HARDENING_LOG_2026-07-21_V3.101.md](06_运维维护/hardening/HARDENING_LOG_2026-07-21_V3.101.md) | MD | V3.101 — graph topo90 命令 + NHEXATETRAACTC/NHHEXATETRAACTC/NBGSO 邻域指数 + 10 测试 |
-| *（V3.102 缺失）* | — | topo91 — NHEXAPENTAACTC/NHHEXAPENTAACTC/NBHSO（α=118）邻域指数，仅见于 V3.101/V3.103/V3.104 交叉引用，文件未在仓库中找到 |
+| [hardening/HARDENING_LOG_2026-07-21_V3.102.md](06_运维维护/hardening/HARDENING_LOG_2026-07-21_V3.102.md) | MD | V3.102 — graph topo91 命令 + NHEXAPENTACTC/NHHEXAPENTACTC/NBHSO（α=118）邻域指数 + 10 测试（本轮依据源码与测试套件重建，原文件从未归档） |
 | [hardening/HARDENING_LOG_2026-07-21_V3.103.md](06_运维维护/hardening/HARDENING_LOG_2026-07-21_V3.103.md) | MD | V3.103 — graph topo92 命令 + NHEXAHEXAACTC/NHHEXAHEXAACTC/NBISOS 邻域指数 + k-rope 应变限制双向扫描修复 + rope 物理测试套件首次入库（gos-rope-harness 12 测试 + gos-rope-material-harness 6 测试）+ 10 测试（累计约 2011 host tests） |
 | [hardening/HARDENING_LOG_2026-07-21_V3.104.md](06_运维维护/hardening/HARDENING_LOG_2026-07-21_V3.104.md) | MD | V3.104 — graph topo93 命令 + NHEXAHEPTACTC/NHHEXAHEPTACTC/NBJSO 邻域指数 + 10 测试（累计约 2021 host tests） |
 | [hardening/HARDENING_LOG_2026-07-21_V3.105.md](06_运维维护/hardening/HARDENING_LOG_2026-07-21_V3.105.md) | MD | V3.105 — graph topo94 命令 + NHEXAOCTACTC/NHHEXAOCTACTC/NBKSO（NB第11个，α=124）邻域指数 + 10 测试（累计约 2031 host tests） |
@@ -366,10 +346,10 @@
 | [hardening/HARDENING_LOG_2026-07-21_V3.107.md](06_运维维护/hardening/HARDENING_LOG_2026-07-21_V3.107.md) | MD | V3.107 — graph topo96 命令 + NHEPTAACTC/NHHEPTAACTC/NBMSO（α=128，heptacontic 系列首个）邻域指数 + 10 测试（累计 2051 host tests） |
 | [hardening/HARDENING_LOG_2026-07-21_V3.108.md](06_运维维护/hardening/HARDENING_LOG_2026-07-21_V3.108.md) | MD | V3.108 — graph topo97 命令 + NHEPTAENACTC/NHHEPTAENACTC/NBNSO（α=130）邻域指数 + 10 测试（累计 2061 host tests） |
 | [hardening/HARDENING_LOG_2026-07-21_V3.109.md](06_运维维护/hardening/HARDENING_LOG_2026-07-21_V3.109.md) | MD | V3.109 — graph topo98 命令 + NHEPTADIACTC/NHHEPTADIACTC/NBOSO（α=132）邻域指数 + 10 测试（累计 2071 host tests） |
-| *（V3.110 缺失）* | — | topo99 — NHEPTATRIACTC/NHHEPTATRIACTC/NBPSO（α=134）邻域指数，仅见于 git 提交 `1d074aa feat(v3.110)`，文件未在仓库中找到 |
-| *（V3.111 缺失）* | — | topo100 — NHEPTATETRAACTC/NHHEPTATETRAACTC/NBQSO（α=136）邻域指数，仅见于 git 提交 `9784244 feat(v3.111)`，文件未在仓库中找到 |
+| [hardening/HARDENING_LOG_2026-07-22_V3.110.md](06_运维维护/hardening/HARDENING_LOG_2026-07-22_V3.110.md) | MD | V3.110 — graph topo99 命令 + NHEPTATRIACTC/NHHEPTATRIACTC/NBPSO（α=134）邻域指数 + 10 测试（本轮依据源码与测试套件重建，原文件从未归档） |
+| [hardening/HARDENING_LOG_2026-07-22_V3.111.md](06_运维维护/hardening/HARDENING_LOG_2026-07-22_V3.111.md) | MD | V3.111 — graph topo100 命令 + NHEPTATETRAACTC/NHHEPTATETRAACTC/NBQSO（α=136）邻域指数 + 10 测试（本轮依据源码与测试套件重建，原文件从未归档） |
 | [hardening/HARDENING_LOG_2026-07-22_V3.112.md](06_运维维护/hardening/HARDENING_LOG_2026-07-22_V3.112.md) | MD | V3.112 — graph topo101 命令 + NHEPTAPENTACTC/NHHEPTAPENTACTC/NBRSO（α=138）邻域指数 + 10 测试（累计 2101 host tests） |
-| *（V3.113 缺失）* | — | topo102 — NHEPTAHEXAACTC/NHHEPTAHEXAACTC/NBSSO（α=140）邻域指数，仅见于 git 提交 `90b891e feat(v3.113)`，文件未在仓库中找到 |
+| [hardening/HARDENING_LOG_2026-07-22_V3.113.md](06_运维维护/hardening/HARDENING_LOG_2026-07-22_V3.113.md) | MD | V3.113 — graph topo102 命令 + NHEPTAHEXAACTC/NHHEPTAHEXAACTC/NBSSO（α=140）邻域指数 + 10 测试（本轮依据源码与测试套件重建，原文件从未归档） |
 | [hardening/HARDENING_LOG_2026-07-22_V3.114.md](06_运维维护/hardening/HARDENING_LOG_2026-07-22_V3.114.md) | MD | V3.114 — graph topo103 命令 + NHEPTAHEPTAACTC/NHHEPTAHEPTAACTC/NBTSO（α=142）邻域指数 + 10 测试（累计 2121 host tests） |
 | [hardening/HARDENING_LOG_2026-07-22_V3.115.md](06_运维维护/hardening/HARDENING_LOG_2026-07-22_V3.115.md) | MD | V3.115 — graph topo104 命令 + NHEPTAOCTAACTC/NHHEPTAOCTAACTC/NBUSO（α=144）邻域指数 + 10 测试（累计 2131 host tests） |
 | [hardening/HARDENING_LOG_2026-07-22_V3.116.md](06_运维维护/hardening/HARDENING_LOG_2026-07-22_V3.116.md) | MD | V3.116 — graph topo105 命令 + NHEPTAENNACTC/NHHEPTAENNACTC/NBVSO（α=146，heptacontic 系列收官）邻域指数 + 10 测试（累计 2141 host tests） |
@@ -386,21 +366,32 @@
 | [hardening/HARDENING_LOG_2026-07-29_V3.127.md](06_运维维护/hardening/HARDENING_LOG_2026-07-29_V3.127.md) | MD | V3.127 — graph topo116 命令 + NENNAACTC/NHENNAACTC/NBGGSO（α=168，ennacontic 系列首个）邻域指数 + 10 测试（累计 2241 host tests；原稿误存于 `docs/hardening/`，本轮归位并保留原路径跳转说明） |
 | [hardening/HARDENING_LOG_2026-07-29_V3.128.md](06_运维维护/hardening/HARDENING_LOG_2026-07-29_V3.128.md) | MD | V3.128 — graph topo117 命令 + NENNAMONOACTC/NHENNAMONOACTC/NBHHSO（α=170）邻域指数 + 10 测试（累计约 2251 host tests，本轮最新；仓库中无原始归档记录，本篇由本轮依据源码与测试套件重建，文中已标注） |
 
+</details>
+
 ---
 
-*最终更新：2026-07-30 · GOS V3.128 · 累计约 2251 个 host tests（详见各硬化日志逐篇累计计数；V3.99→V3.100 存在 10 项口径矛盾、V3.116→V3.117 存在自述数值未递增的复制遗漏，均尚未订正原文，见「待跟进事项」）· 图论分析命令族自 V3.29 起以「邻域度和 S(v) 替代顶点度数 d(v)」的 Neighborhood S-variant 模式持续扩展，V3.31~V3.128 新增 graph topo20~topo117 共 98 组、294 个邻域 S-变体拓扑指数，加上 V3.12~V3.30 的 graph topo1~topo19（19 组、57 个指数），拓扑指数命令族累计 117 组、约 351 个分子图拓扑描述符，全部纳入中文文档索引 · V3.103 起新增 k-rope 绳索物理子系统（XPBD 应变限制 + 材质属性测试，18 项测试），为拓扑指数系列之外的新分支，尚未纳入 GRAPH_CLI_COMMANDS_zh.md（该模块目前无 CLI 命令，属内部物理引擎，暂不需要）*
+## 5 · 未决事项（待跟进）
 
-## 待跟进事项
+### 课题管理表（未结课题一览，2026-09-24 建立）
 
-- **[本轮已处理]** V3.126 已在源仓库正确归档，本轮核对内容无需改动；V3.127 原稿误存于 `docs/hardening/`（非 `doc/`，命名亦不合规范），本轮已转录归位至 [06_运维维护/hardening/HARDENING_LOG_2026-07-29_V3.127.md](06_运维维护/hardening/HARDENING_LOG_2026-07-29_V3.127.md)，原文件保留跳转说明。
-- **[本轮试点新方法]** V3.128 在仓库中无任何归档记录（仅有源码提交 `bdb3b27 feat(v3.128)`），本轮依据源码实现与测试套件重建硬化日志（[06_运维维护/hardening/HARDENING_LOG_2026-07-29_V3.128.md](06_运维维护/hardening/HARDENING_LOG_2026-07-29_V3.128.md)，文中已标注「重建」性质）。**建议下一轮**：用同一方法回填此前标记为「文件缺失」的 V3.66（topo55）、V3.102（topo91）、V3.110（topo99）、V3.111（topo100）、V3.113（topo102）共 5 处缺口——只要对应源码函数与 harness 测试仍在仓库中，即可重建，无需继续停留在「仅标注缺失」。
-- **[已处理，优先级高]** [GRAPH_CLI_COMMANDS_zh.md](03_详细设计/GRAPH_CLI_COMMANDS_zh.md)（v1.10→v1.11）与 [GOS_ARCH_v2.md](02_基本设计/GOS_ARCH_v2.md)（v2.9→v2.10）补齐 V3.126~V3.128 新增的 `graph topo115`~`graph topo117`（3 组、9 个指数），累计口径同步至约 2251 host tests。
-- **[本轮顺带修正]** GOS_ARCH_v2.md 变更履历表中 v2.8（2026-07-21）/v2.9（2026-07-29）两行此前顺序颠倒（v2.9 排在 v2.8 之前），本轮已按日期升序订正。
-- **[仍待核实]** V3.100（topo89）硬化日志自述"宿主测试总数 1963（此前 1953）"，与 V3.99（topo88）自述的累计总数 1963 相矛盾（两者不能同时成立，差 10 项）；本轮未擅自修正数值。建议下一轮通过实际运行 `cargo test --workspace` 统计口径，核实 V3.100 前后的真实累计测试数。
-- **[仍待核实]** V3.117（topo106）硬化日志摘要与「测试结果」两处均自述「宿主测试套件累计：2131 → 2141」，与 V3.116（topo105）自述的累计终值完全相同（按 +10 递增规律应为 2141 → 2151）；已核对 V3.118（topo107）自述起始基数确认为 2141（真实累计在 V3.117 时已达 2151），可判定纯属落款时的复制遗漏，但硬化日志原文本身仍保留错误数值，未订正。建议下一轮视情况在硬化日志原文追加勘误注记（而非改写历史记录）。
-- **[仍未处理]** [GOS测试报告书.xlsx](05_测试验证/GOS测试报告书.xlsx)、[GOS运维日志汇总.xlsx](06_运维维护/GOS运维日志汇总.xlsx) 及其余 5 份 xlsx 文档管理台账此前已核查 `.~lock` 为陈旧残留锁（非阻塞）。本轮出于时间与篇幅限制仍未展开 xlsx 内容更新（测试总数、硬化日志汇总行均需同步至约 2251），已连续多轮标记，建议下一轮直接更新。
-- **[持续遗留，已跨多轮，规模持续扩大]** `implementation_plan_v0_1_zh.md`（v2.2→本轮 v2.3）与 `task_v0_1_zh.md`（v1.5→本轮 v1.6）详细正文/勾选清单仍停留在 2026-07-06（V3.06 基线，1033 host tests），此后 V3.07~V3.128（122 次硬化迭代、累计约 2251 host tests）均未逐项登记为 Backlog 已完成任务。本轮已在两份文档顶部补充「现状同步提示」（指向权威口径、说明滞后范围），**但未做逐条 backlog 核对**——该缺口规模已达 122 项，强烈建议作为独立任务安排专门轮次处理，而非依赖后续 doc 优化轮次顺带补齐。
-- 5 篇滞留于 `doc/` 根目录的英文硬化日志（V3.16/V3.17/V3.20/V3.21/V3.23）历史遗留——沿用既往轮次的处理原则（详见 06_运维维护/hardening 内对应文件）。
-- 本轮 GRAPH_CLI_COMMANDS_zh.md §十五延续既有汇总索引形式（版本/指数/硬化日志三列），未逐条列出每个指数的完整公式与别名（该细节以对应硬化日志为权威口径，避免双写口径漂移）。
-- V3.103 起新增的 k-rope 绳索物理子系统（XPBD 应变限制双向扫描、材质属性测试，共 18 项测试）为拓扑指数系列之外的新分支，目前无对应 CLI 命令，暂未纳入 GRAPH_CLI_COMMANDS_zh.md；若后续该模块暴露 shell 命令，需在设计文档中补充章节。
-- 本轮未发现新的英文/双语硬化日志需要翻译；V3.126~V3.128 三篇均已逐篇通读确认结构与用语规范（V3.128 为重建，格式对齐既有模板）。
+> 口径：下表只收录**未结**课题，是本节的权威一览；各课题的经纬记录已迁入 [CHANGELOG_文档优化历程.md](CHANGELOG_文档优化历程.md) 的「履历式记录」节（原文保留，不回溯改写）。已结课题不再入表，其结案经纬见履历条目与 [CHANGELOG_文档优化历程.md](CHANGELOG_文档优化历程.md)。优先度：A＝影响文档正确性 / B＝影响一致性或可追溯性 / C＝体例或环境整理。「需用户判断」表示超出文档优化授权范围，自动化轮次不得擅自执行。
+
+| 编号 | 课题 | 对象 | 优先度 | 状态 | 完成条件 | 登记日 |
+|---|---|---|---|---|---|---|
+| ISSUE-01 | V3.99→V3.100 累计测试数口径矛盾（1963 重复，差 10 项） | hardening/V3.100 | B | 未着手（需构建环境） | 实际执行 host-tests 取得真实计数后追加勘误注记 | 2026-07-21 |
+| ISSUE-02 | GOS运维日志汇总.xlsx「Commit 摘要」「Clippy」列统一为「—」、「测试数」列未人工复核 | 06_运维维护 xlsx | B | 未着手 | 分模板解析或抽样人工核对后回填 | 2026-08-14 |
+| ISSUE-03 | 需求规格书 D-05（POSIX 兼容层）缺少指向 ADR-014 选向结果的交叉引用 | 01_需求定义 xlsx | C | 未着手 | 在 D-05 后追加「实现路径已由 ADR-014 选向 B」批注 | 2026-09-24 |
+| ISSUE-06 | 7 处 LibreOffice 陈旧锁文件（`.~lock.*.xlsx#`，2026-07-01 自动化会话残留） | 00~06 各目录 | C | 需用户判断 | 用户确认后删除 | 2026-08-25 |
+| ISSUE-07 | `doc/` 下 2026-08-24 以来全部文档优化成果均未 `git commit` | 仓库 | B | 需用户判断 | 用户决定提交时机与粒度 | 2026-09-16 |
+| ISSUE-08 | xlsx「内容仍准确」类核查仅对照 Markdown、未对照源码，存在共同滞后漏检风险（本日第 1 轮已实际发生一次） | 全部 xlsx | B | 对策已定 | 今后各轮核查至少抽样对照一次源码事实（`Cargo.toml`、`builtin_bundle.rs` 等） | 2026-09-24 |
+| ISSUE-09 | 规范类文档仍以 `hypervisor` 指称引导 crate（已改名 `gos-kernel`）：[RULE_GRAPH_PRIME.md](00_项目管理/RULE_GRAPH_PRIME.md) §2.1、[GOS_GOVERNANCE_v0_2.md](00_项目管理/GOS_GOVERNANCE_v0_2.md) §一/§2.1，及其 xlsx 映射（项目管理台账「Prime规则台账」C6、需求规格书「需求总览」C9）。2026-09-24 已全量检索 7 份 xlsx：其余命中均为 ADR-011 标题、历史任务名或 2026-04-28 测试快照，属正当历史记述，不订正 | 00/01 | B | 需用户判断 | RULE_GRAPH_PRIME 为宪法级（「修改需全员评审」），规则文本即便仅改名也须经评审，自动化轮次不擅自修改；评审通过后两份 MD 与两处 xlsx 同步改名 | 2026-09-24 |
+| ISSUE-10 | ADR-005 双主题编号冲突（`doc/` 根目录 `ADR-005-node-mutation.md` 与 03 目录 `ADR-005-topo-indices-snapshot-refactor.md`） | 03_详细设计 | C | 已解决 | 后者改编号为 ADR-020（`ADR-020-topo-indices-snapshot-refactor.md`），2026-12-27 | 2026-08 |
+| ISSUE-11 | ADR-020（原编号 ADR-005，拓扑指标）状态自相矛盾：文档管理票记「已实施（方案 B）」，正文状态块记「提案（待批准）」；WIKI 架构决策索引沿用正文口径 | 03_详细设计 | B | 需用户判断 | 用户裁定实际批准状态后，统一票面与正文状态块，并同步 WIKI 索引与 GOS_ARCH_v2 §八 | 2026-11-19 |
+
+## 6 · 变更管理
+
+各文档的变更履历位于各文档正文；本索引的轮次摘要、已结课题的经纬记录及维护作业日志见 [CHANGELOG_文档优化历程.md](CHANGELOG_文档优化历程.md)。
+
+---
+
+*最终更新：2026-11-19（索引 v2.1）*

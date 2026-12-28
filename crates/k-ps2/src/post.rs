@@ -1,12 +1,24 @@
 // ── Post-processing ───────────────────────────────────────────────────────────
 // Responsibility: route the decoded key output to the appropriate downstream node.
 // ASCII keys use the conditional-route table (zero capability-lookup overhead).
+// Keys for the desktop go into its ring.
 // Multi-byte UTF-8 sequences fall back to direct emit via `abi.emit_signal`.
 
+use gos_hal::keys::DESKTOP;
 use gos_protocol::{signal_to_packet, ExecStatus, ExecutorContext, Signal};
 
+fn route(ctx: *mut ExecutorContext, key: u8, signal: Signal) -> ExecStatus {
+    // SAFETY: the runtime passes a valid context for the whole dispatch.
+    unsafe {
+        (*ctx).route_signal = signal_to_packet(signal);
+        (*ctx).route_key = key;
+    }
+    ExecStatus::Route
+}
+
 /// Emit the decoded key output.
-/// - `Output::Ascii`  → sets `ctx.route_signal` / `ctx.route_key` and returns `ExecStatus::Route`.
+/// - `Output::Ascii`  → routed to the shell.
+/// - `Output::Desktop` → into the desktop's ring.
 /// - `Output::Utf8`   → lazy-resolves shell_target and emits each byte directly.
 pub unsafe fn emit(
     ctx: *mut ExecutorContext,
@@ -14,14 +26,13 @@ pub unsafe fn emit(
     output: super::proc::Output,
 ) -> ExecStatus {
     match output {
-        super::proc::Output::Ascii(b) => {
-            super::push_key(b);
-            unsafe {
-                (*ctx).route_signal =
-                    signal_to_packet(Signal::Data { from: super::NODE_VEC.as_u64(), byte: b });
-                (*ctx).route_key = super::PS2_ROUTE_SHELL;
-            }
-            ExecStatus::Route
+        super::proc::Output::Ascii(byte) => {
+            route(ctx, super::PS2_ROUTE_SHELL, Signal::Data { from: super::NODE_VEC.as_u64(), byte })
+        }
+
+        super::proc::Output::Desktop(key) => {
+            DESKTOP.push(key);
+            ExecStatus::Done
         }
 
         super::proc::Output::Utf8(arr, len) => {

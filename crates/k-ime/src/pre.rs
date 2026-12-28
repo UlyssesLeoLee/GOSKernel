@@ -8,8 +8,12 @@ use gos_protocol::{packet_to_signal, ExecutorContext, NodeEvent, Signal};
 pub enum Input {
     /// IME mode-switch control command.
     ModeControl { val: u8 },
-    /// A key byte to be processed through the active IME mode.
+    /// A byte the shell wants composed.
     Key { byte: u8 },
+    /// Keys for the desktop are waiting in `gos_hal::keys::COMPOSE`.
+    DesktopKeys,
+    DesktopToggle,
+    DesktopCancel,
 }
 
 /// Lazy-resolve shell_target, then decode the signal.
@@ -31,6 +35,9 @@ pub unsafe fn prepare(ctx: *mut ExecutorContext, event: *const NodeEvent) -> Opt
     match signal {
         Signal::Control { cmd, val }
             if cmd == gos_protocol::IME_CONTROL_SET_MODE => Some(Input::ModeControl { val }),
+        Signal::Control { cmd: gos_protocol::IME_CONTROL_DESKTOP_TOGGLE, .. } => Some(Input::DesktopToggle),
+        Signal::Control { cmd: gos_protocol::IME_CONTROL_DESKTOP_CANCEL, .. } => Some(Input::DesktopCancel),
+        Signal::Data { from, .. } if from == gos_protocol::vectors::SVC_DESK_FOCUS.as_u64() => Some(Input::DesktopKeys),
         Signal::Data { byte, .. } => Some(Input::Key { byte }),
         _ => None,
     }

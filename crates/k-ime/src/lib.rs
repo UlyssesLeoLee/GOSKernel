@@ -1,5 +1,7 @@
 #![no_std]
 
+extern crate alloc;
+
 mod pre;
 mod proc;
 mod post;
@@ -20,12 +22,23 @@ mod post;
 // -- Imported Capabilities (Dependencies)
 // MERGE (cap_shell_input:Capability {namespace: "shell", name: "input"})
 // MERGE (p)-[:IMPORTS]->(cap_shell_input)
+//
+// Two compositions live here, one for the shell and one for the desktop's text
+// fields.  The shell sends its letters as Data signals and gets bytes back; the
+// desktop's keys pass through `gos_hal::keys`, with a Data signal from
+// `input.focus` as the doorbell.  What a user teaches the engine is kept by the file graph, as
+// weighted edges from readings to words.
 // ============================================================
 
 
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+
 use gos_hal::ngr;
+use gos_ime::Engine;
 use gos_protocol::{
-    ExecStatus, ExecutorContext, ExecutorId, IME_MODE_ASCII,
+    ExecStatus, ExecutorContext, ExecutorId,
     KernelAbi, NodeEvent, NodeExecutorVTable, Signal, VectorAddress,
 };
 
@@ -41,42 +54,62 @@ pub const EXECUTOR_VTABLE: NodeExecutorVTable = NodeExecutorVTable {
     on_telemetry: None,
 };
 
-const MAX_COMPOSING: usize = 24;
-
-#[repr(C)]
 struct ImeState {
     shell_target: u64,
-    mode: u8,
-    composing: [u8; MAX_COMPOSING],
-    len: usize,
 }
 
-struct CandidateEntry {
-    key: &'static [u8],
-    choices: &'static [&'static str],
+struct Service {
+    desktop: Engine,
+    shell: Engine,
+    /// Choices of the desktop's user not yet stored in the file graph.
+    learned: Vec<(String, String)>,
 }
 
-static CANDIDATES: &[CandidateEntry] = &[
-    CandidateEntry { key: b"ni", choices: &["你", "呢", "尼"] },
-    CandidateEntry { key: b"hao", choices: &["好", "号", "浩"] },
-    CandidateEntry { key: b"ma", choices: &["吗", "嘛", "马"] },
-    CandidateEntry { key: b"wo", choices: &["我", "握", "窝"] },
-    CandidateEntry { key: b"men", choices: &["们", "门", "闷"] },
-    CandidateEntry { key: b"shi", choices: &["是", "时", "事"] },
-    CandidateEntry { key: b"de", choices: &["的", "得", "德"] },
-    CandidateEntry { key: b"zai", choices: &["在", "再", "载"] },
-    CandidateEntry { key: b"ren", choices: &["人", "仁", "认"] },
-    CandidateEntry { key: b"zhong", choices: &["中", "种", "重"] },
-    CandidateEntry { key: b"guo", choices: &["国", "过", "果"] },
-    CandidateEntry { key: b"wen", choices: &["文", "问", "闻"] },
-    CandidateEntry { key: b"ai", choices: &["爱", "艾", "碍"] },
-    CandidateEntry { key: b"zhineng", choices: &["智能", "职能", "质能"] },
-    CandidateEntry { key: b"zhongwen", choices: &["中文", "重文", "中闻"] },
-    CandidateEntry { key: b"xitong", choices: &["系统", "协同", "细统"] },
-    CandidateEntry { key: b"shuru", choices: &["输入", "深入", "驶入"] },
-    CandidateEntry { key: b"shurufa", choices: &["输入法", "输入阀", "树如法"] },
-    CandidateEntry { key: b"ceshi", choices: &["测试", "策士", "测式"] },
-];
+/// Outside the node's state because the desktop draws from it.  Built on first
+/// use: it needs the heap, which comes up after this node is registered.
+static SERVICE: spin::Mutex<Option<Service>> = spin::Mutex::new(None);
+
+/// Copy of the desktop engine's mode.
+static COMPOSES: AtomicBool = AtomicBool::new(false);
+/// Signals from the desktop dealt with.
+static ANSWERED: AtomicU32 = AtomicU32::new(0);
+
+fn with_service<R>(f: impl FnOnce(&mut Service) -> R) -> R {
+    let mut guard = SERVICE.lock();
+    f(guard.get_or_insert_with(|| Service {
+        desktop: Engine::default(),
+        shell: Engine::default(),
+        learned: Vec::new(),
+    }))
+}
+
+/// Does the desktop's composition want to see the keys first?
+pub fn composes() -> bool {
+    COMPOSES.load(Relaxed)
+}
+
+/// How many of the desktop's signals have been dealt with, ever.
+pub fn answered() -> u32 {
+    ANSWERED.load(Relaxed)
+}
+
+/// Read the desktop's composition, to draw it.
+pub fn with_desktop<R>(f: impl FnOnce(&Engine) -> R) -> R {
+    with_service(|s| f(&s.desktop))
+}
+
+/// Readings and words chosen since the last call.
+pub fn take_learned() -> Vec<(String, String)> {
+    with_service(|s| core::mem::take(&mut s.learned))
+}
+
+/// Restore the weight of a word learned earlier.
+pub fn teach(reading: &str, word: &str, weight: u32) {
+    with_service(|s| {
+        s.desktop.teach(reading, word, weight);
+        s.shell.teach(reading, word, weight);
+    });
+}
 
 unsafe fn state_mut(ctx: *mut ExecutorContext) -> &'static mut ImeState {
     let ctx = unsafe { &mut *ctx };
@@ -86,32 +119,6 @@ unsafe fn state_mut(ctx: *mut ExecutorContext) -> &'static mut ImeState {
 fn abi_from_ctx(ctx: *mut ExecutorContext) -> &'static KernelAbi {
     let ctx_ref = unsafe { &*ctx };
     unsafe { &*ctx_ref.abi }
-}
-
-fn clear_composition(state: &mut ImeState) {
-    state.composing = [0; MAX_COMPOSING];
-    state.len = 0;
-}
-
-fn normalize_letter(byte: u8) -> u8 {
-    if byte.is_ascii_uppercase() {
-        byte + 32
-    } else {
-        byte
-    }
-}
-
-fn lookup_candidate(key: &[u8]) -> Option<&'static CandidateEntry> {
-    CANDIDATES.iter().find(|entry| entry.key == key)
-}
-
-fn is_ascii_punctuation(byte: u8) -> bool {
-    matches!(
-        byte,
-        b'.' | b',' | b';' | b':' | b'!' | b'?' | b'(' | b')' | b'[' | b']' | b'{' | b'}'
-            | b'"' | b'\'' | b'-' | b'_' | b'/' | b'\\' | b'@' | b'#' | b'$' | b'%'
-            | b'^' | b'&' | b'*' | b'+' | b'='
-    )
 }
 
 fn post_shell_byte(target: u64, byte: u8) {
@@ -147,12 +154,7 @@ unsafe extern "C" fn ime_on_init(ctx: *mut ExecutorContext) -> ExecStatus {
     unsafe {
         core::ptr::write(
             (*ctx).state_ptr as *mut ImeState,
-            ImeState {
-                shell_target,
-                mode: IME_MODE_ASCII,
-                composing: [0; MAX_COMPOSING],
-                len: 0,
-            },
+            ImeState { shell_target },
         );
     }
     ExecStatus::Done
@@ -164,11 +166,9 @@ unsafe extern "C" fn ime_on_event(ctx: *mut ExecutorContext, event: *const NodeE
         return ExecStatus::Done;
     };
     // ── Main processing: run IME state machine ────────────────────────────────
-    let Some(output) = (unsafe { proc::process(ctx, input) }) else {
-        return ExecStatus::Done;
-    };
+    let output = proc::process(input);
     // ── Post-processing: emit bytes to Shell ──────────────────────────────────
-    unsafe { post::emit(ctx, output) }
+    unsafe { post::emit(ctx, &output) }
 }
 
 unsafe extern "C" fn ime_on_suspend(_ctx: *mut ExecutorContext) -> ExecStatus {

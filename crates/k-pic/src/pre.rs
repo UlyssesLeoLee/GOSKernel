@@ -20,6 +20,7 @@ pub fn signal_kind_code(signal: Signal) -> u8 {
         Signal::Data { .. }      => 0x04,
         Signal::Control { .. }   => 0x05,
         Signal::Terminate        => 0xFF,
+        Signal::Posix { .. }     => 0x06,
     }
 }
 

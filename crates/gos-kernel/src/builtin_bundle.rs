@@ -1,6 +1,6 @@
 use gos_protocol::{
     derive_edge_id, derive_node_id, BootContext, CapabilitySpec, EdgeSpec, EntryPolicy,
-    ImportSpec, ModuleDependencySpec, ModuleDescriptor, ModuleEntry,
+    ImportSpec, ModuleDependencySpec, ModuleDescriptor, ModuleEntryPoint,
     ModuleFaultPolicy, ModuleId, ModuleImageFormat, NodeExecutorVTable, NodeSpec,
     PermissionKind, PermissionSpec, PluginId, PluginManifest, RoutePolicy,
     RuntimeEdgeType, RuntimeNodeType, Signal, VectorAddress, GOS_ABI_VERSION,
@@ -92,6 +92,7 @@ const K_SHELL_ID: PluginId = PluginId::from_ascii("K_SHELL");
 const K_AI_ID: PluginId = PluginId::from_ascii("K_AI");
 const K_CHAT_ID: PluginId = PluginId::from_ascii("K_CHAT");
 const K_NIM_ID:  PluginId = PluginId::from_ascii("K_NIM");
+const K_DESK_ID: PluginId = PluginId::from_ascii("K_DESK");
 const K_VK_ID:   PluginId = PluginId::from_ascii("K_VK");
 
 const NONE_PERMS: &[PermissionSpec] = &[];
@@ -410,6 +411,13 @@ const MOD_DEP_CHAT: &[ModuleDependencySpec] = &[
     ModuleDependencySpec { module_id: module_id(K_VGA_ID), required: true },
     ModuleDependencySpec { module_id: module_id(K_NET_ID), required: false },
 ];
+const MOD_DEP_DESK: &[ModuleDependencySpec] = &[
+    ModuleDependencySpec { module_id: module_id(K_HEAP_ID), required: true },
+    ModuleDependencySpec { module_id: module_id(K_PS2_ID), required: true },
+    ModuleDependencySpec { module_id: module_id(K_MOUSE_ID), required: true },
+    ModuleDependencySpec { module_id: module_id(K_IME_ID), required: true },
+    ModuleDependencySpec { module_id: module_id(K_SHELL_ID), required: true },
+];
 const MOD_DEP_NIM: &[ModuleDependencySpec] = &[
     ModuleDependencySpec { module_id: module_id(K_VGA_ID), required: true },
     ModuleDependencySpec { module_id: module_id(K_NET_ID), required: false },
@@ -464,6 +472,7 @@ const K_PACKAGES_ROOT_NODE_ID: gos_protocol::NodeId = derive_node_id(K_SHELL_ID,
 const K_AI_NODE_ID: gos_protocol::NodeId = derive_node_id(K_AI_ID, "ai.supervisor");
 const K_CHAT_NODE_ID: gos_protocol::NodeId = derive_node_id(K_CHAT_ID, "chat.bridge");
 const K_NIM_NODE_ID:  gos_protocol::NodeId = derive_node_id(K_NIM_ID,  "nim.inference");
+const K_DESK_NODE_ID: gos_protocol::NodeId = derive_node_id(K_DESK_ID, "scene.view");
 const K_VK_NODE_ID:   gos_protocol::NodeId = derive_node_id(K_VK_ID,   "vk.bridge");
 
 const PANIC_NODE_SPECS: &[NodeSpec] = &[NodeSpec {
@@ -953,6 +962,16 @@ const CHAT_NATIVE_NODES: &[NativeNodeBinding] = &[NativeNodeBinding {
     local_node_key: "chat.bridge",
     executor: k_chat::EXECUTOR_VTABLE,
 }];
+const DESK_NATIVE_NODES: &[NativeNodeBinding] = &[
+    desk_binding(k_desk::NODE_VEC, "scene.view"),
+    desk_binding(k_desk::FOCUS_VEC, "input.focus"),
+    desk_binding(k_desk::FILES_VEC, "files.store"),
+    desk_binding(k_desk::EDITOR_VEC, "editor.entry"),
+    desk_binding(k_desk::DISK_VEC, "disk.volume"),
+];
+const fn desk_binding(vector: gos_protocol::VectorAddress, local_node_key: &'static str) -> NativeNodeBinding {
+    NativeNodeBinding { vector, local_node_key, executor: k_desk::EXECUTOR_VTABLE }
+}
 const NIM_NATIVE_NODES: &[NativeNodeBinding] = &[NativeNodeBinding {
     vector: k_nim::NODE_VEC,
     local_node_key: "nim.inference",
@@ -1207,9 +1226,10 @@ const fn module_descriptor_with_flags(
         exports,
         imports,
         segments: &[],
-        entry: ModuleEntry::NONE,
+        entry: ModuleEntryPoint::NONE,
         signature: None,
         flags,
+        image_bytes: &[],
     }
 }
 
@@ -1266,7 +1286,7 @@ const fn boot_dep_rule(from: gos_protocol::NodeId, to: gos_protocol::NodeId, lab
     }
 }
 
-pub const BOOT_MANIFEST_RULE_COUNT: usize = 28;
+pub const BOOT_MANIFEST_RULE_COUNT: usize = 33;
 
 static BOOT_MANIFEST_RULES: [RewriteRule; BOOT_MANIFEST_RULE_COUNT] = [
     // PIT depends on PIC
@@ -1306,6 +1326,12 @@ static BOOT_MANIFEST_RULES: [RewriteRule; BOOT_MANIFEST_RULE_COUNT] = [
     // CHAT depends on VGA, NET
     boot_dep_rule(K_CHAT_NODE_ID,   K_VGA_NODE_ID,    *b"dep.CHAT.VGA\0\0\0\0"),
     boot_dep_rule(K_CHAT_NODE_ID,   K_NET_NODE_ID,    *b"dep.CHAT.NET\0\0\0\0"),
+    // DESK depends on HEAP, PS2, MOUSE, IME, SHELL
+    boot_dep_rule(K_DESK_NODE_ID,   K_HEAP_NODE_ID,   *b"dep.DESK.HEAP\0\0\0"),
+    boot_dep_rule(K_DESK_NODE_ID,   K_PS2_NODE_ID,    *b"dep.DESK.PS2\0\0\0\0"),
+    boot_dep_rule(K_DESK_NODE_ID,   K_MOUSE_NODE_ID,  *b"dep.DESK.MOUSE\0\0"),
+    boot_dep_rule(K_DESK_NODE_ID,   K_IME_NODE_ID,    *b"dep.DESK.IME\0\0\0\0"),
+    boot_dep_rule(K_DESK_NODE_ID,   K_SHELL_NODE_ID,  *b"dep.DESK.SHELL\0\0"),
     // NIM depends on VGA, NET
     boot_dep_rule(K_NIM_NODE_ID,    K_VGA_NODE_ID,    *b"dep.NIM.VGA\0\0\0\0\0"),
     boot_dep_rule(K_NIM_NODE_ID,    K_NET_NODE_ID,    *b"dep.NIM.NET\0\0\0\0\0"),
@@ -1362,7 +1388,7 @@ impl BootManifestReport {
     }
 }
 
-const BUILTIN_MODULES: [BuiltinModule; 23] = [
+const BUILTIN_MODULES: [BuiltinModule; 24] = [
     BuiltinModule::Native(NativeModule {
         manifest: PANIC_MANIFEST,
         granted_permissions: NONE_PERMS,
@@ -1501,9 +1527,15 @@ const BUILTIN_MODULES: [BuiltinModule; 23] = [
         nodes: VK_NATIVE_NODES,
         register_hook: None,
     }),
+    BuiltinModule::Native(NativeModule {
+        manifest: k_desk::PLUGIN_DESCRIPTOR.manifest,
+        granted_permissions: k_desk::PERMS,
+        nodes: DESK_NATIVE_NODES,
+        register_hook: None,
+    }),
 ];
 
-const BUILTIN_SUPERVISOR_MODULES: [ModuleDescriptor; 23] = [
+const BUILTIN_SUPERVISOR_MODULES: [ModuleDescriptor; 24] = [
     module_descriptor(
         K_PANIC_ID,
         "K_PANIC",
@@ -1712,6 +1744,15 @@ const BUILTIN_SUPERVISOR_MODULES: [ModuleDescriptor; 23] = [
         VK_PERMS,
         VK_EXPORTS,
         VK_IMPORTS,
+        ModuleFaultPolicy::RestartAlways,
+    ),
+    module_descriptor(
+        K_DESK_ID,
+        "K_DESK",
+        MOD_DEP_DESK,
+        k_desk::PERMS,
+        &[],
+        &[],
         ModuleFaultPolicy::RestartAlways,
     ),
 ];
@@ -1945,7 +1986,7 @@ fn synchronize_manifest_graph(modules: &[BuiltinModule]) -> Result<(), BuiltinBo
 }
 
 fn synchronize_clipboard_mount_graph() -> Result<(), BuiltinBootError> {
-    for source_node in [K_SHELL_NODE_ID, K_CYPHER_NODE_ID, K_AI_NODE_ID] {
+    for source_node in [K_SHELL_NODE_ID, K_CYPHER_NODE_ID, K_AI_NODE_ID, k_desk::EDITOR_NODE_ID] {
         let edge_spec = EdgeSpec {
             edge_id: derive_edge_id(source_node, K_CLIPBOARD_NODE_ID, "clipboard.mount"),
             from_node: source_node,
@@ -2030,6 +2071,21 @@ fn idt_load_hook(_ctx: &mut BootContext) {
     gos_runtime::subscribe_irq(
         k_pic::InterruptIndex::Mouse.as_u8(),
         k_mouse::NODE_VEC,
+    );
+
+    // Work that cannot wait for the next frame.  The nodes above still own the
+    // interrupts and do all the interpretation.
+    gos_runtime::set_irq_top_half(
+        k_pic::InterruptIndex::Timer.as_u8(),
+        gos_runtime::tick_pulse,
+    );
+    gos_runtime::set_irq_top_half(
+        k_pic::InterruptIndex::Keyboard.as_u8(),
+        gos_hal::i8042::top_half,
+    );
+    gos_runtime::set_irq_top_half(
+        k_pic::InterruptIndex::Mouse.as_u8(),
+        gos_hal::i8042::top_half,
     );
 }
 

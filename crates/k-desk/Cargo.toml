@@ -1,0 +1,20 @@
+[package]
+name = "k-desk"
+version = "0.2.0"
+edition = "2021"
+
+[dependencies]
+gos-protocol = { path = "../gos-protocol" }
+gos-hal = { path = "../gos-hal" }
+gos-runtime = { path = "../gos-runtime", default-features = false }
+gos-supervisor = { path = "../gos-supervisor", default-features = false }
+gos-cypher-mut = { path = "../gos-cypher-mut" }
+gos-desk = { path = "../gos-desk" }
+gos-files = { path = "../gos-files" }
+k-heap = { path = "../k-heap" }
+k-ime = { path = "../k-ime" }
+k-mouse = { path = "../k-mouse" }
+k-ps2 = { path = "../k-ps2" }
+k-shell = { path = "../k-shell" }
+spin = "0.9"
+x86_64 = "0.14"

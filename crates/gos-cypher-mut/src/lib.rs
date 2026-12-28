@@ -117,6 +117,13 @@ pub enum ReceptiveEdgeKind {
     /// node and an interface-file node.  See `RuntimeEdgeType::Link`
     /// for semantics; the Cypher surface is the `LINK` verb.
     Link = 4,
+    /// ADR-019 slice 0.5 — fork's planned capability-edge copy (§二:
+    /// "遍历父节点每条 Use/Call 出边, 对每条边执行 AddEdge") needs a Call
+    /// edge kind to pass through this gate. Maps to `RuntimeEdgeType::Call`.
+    /// No shell keyword exposes this (same precedent as `Depend`, see
+    /// `k-cypher`'s CREATE verb) -- only privileged Rust-side callers
+    /// (the future fork implementation) construct it directly.
+    Call = 5,
 }
 
 /// Every accepted mutation produces one of these.  Caller writes it
@@ -185,7 +192,8 @@ pub fn pre_validate(mutation: &CypherMutation) -> Result<(), MutationError> {
             ReceptiveEdgeKind::Mount
             | ReceptiveEdgeKind::Use
             | ReceptiveEdgeKind::Depend
-            | ReceptiveEdgeKind::Link => Ok(()),
+            | ReceptiveEdgeKind::Link
+            | ReceptiveEdgeKind::Call => Ok(()),
         },
         CypherMutation::RemoveEdge { .. }
         | CypherMutation::RebindUse { .. }

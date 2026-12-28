@@ -6,6 +6,7 @@ edition = "2021"
 [dependencies]
 gos-protocol = { path = "../gos-protocol" }
 gos-hal = { path = "../gos-hal" }
+gos-loader = { path = "../gos-loader" }
 k-pmm = { path = "../k-pmm" }
 bootloader_api = "=0.11.9"
 spin = "0.9"

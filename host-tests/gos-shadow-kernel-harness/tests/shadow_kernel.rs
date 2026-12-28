@@ -40,7 +40,7 @@ use std::sync::Mutex;
 use gos_cypher_mut::{apply_mutation, CypherMutation, MutationDispatcher, ReceptiveEdgeKind};
 use gos_protocol::{
     derive_edge_id, derive_edge_vector, derive_node_id, EntryPolicy, ExecutorId, GraphEdgeSummary,
-    ModuleAbiV1, ModuleCallStatus, ModuleDescriptor, ModuleEntry, ModuleFaultPolicy, ModuleHandle,
+    ModuleAbiV1, ModuleCallStatus, ModuleDescriptor, ModuleEntry, ModuleEntryPoint, ModuleFaultPolicy, ModuleHandle,
     ModuleId, ModuleImageFormat, ModuleImageSegment, ModuleSegmentKind, NodeId, NodeSpec,
     PluginId, RuntimeEdgeType, RuntimeNodeType, VectorAddress, MODULE_ABI_VERSION,
 };
@@ -91,9 +91,10 @@ const DRIVER: ModuleDescriptor = ModuleDescriptor {
     exports: &[],
     imports: &[],
     segments: SEGMENTS,
-    entry: QUIET_ENTRY,
+    entry: ModuleEntryPoint::Native(QUIET_ENTRY),
     signature: None,
     flags: 0,
+    image_bytes: &[],
 };
 
 const SERVICE: ModuleDescriptor = ModuleDescriptor {
@@ -108,9 +109,10 @@ const SERVICE: ModuleDescriptor = ModuleDescriptor {
     exports: &[],
     imports: &[],
     segments: SEGMENTS,
-    entry: QUIET_ENTRY,
+    entry: ModuleEntryPoint::Native(QUIET_ENTRY),
     signature: None,
     flags: 0,
+    image_bytes: &[],
 };
 
 /// Boot a small two-module system the same way `kernel_main` boots the real
@@ -478,18 +480,46 @@ fn gpm_install_mints_a_package_node_mounted_under_packages_root() {
 
     let (_plugin, root_vector, root_id) = register_packages_root_anchor();
 
-    // gpm_install_raw's CreateNode step -- mirrors k-shell exactly (bypasses
+    const GPM_SOURCE: [u8; 16] = *b"K_GPM\0\0\0\0\0\0\0\0\0\0\0";
+    while gos_runtime::drain_control_plane().is_some() {}
+    let audit_baseline = gos_runtime::audit_ring_total();
+
+    // gpm_install_raw's CreateNode step -- mirrors k-shell exactly. ADR-019
+    // slice 0 closed the audit gap this used to carry (it used to bypass
     // the audited-envelope gate the same way k-cypher's own `CREATE (n)`
-    // does; see gpm_install_raw's doc comment for why).
-    let pkg_id = create_plain_node();
+    // does); now it goes through the same gate as the Mount step below.
+    let pkg_id = gos_supervisor::apply_cypher_create_node(
+        gos_protocol::RuntimeNodeType::Vector,
+        gos_protocol::EntryPolicy::Manual,
+        gos_protocol::ExecutorId::ZERO,
+        GPM_SOURCE,
+    )
+    .expect("gpm install's create-node mutation must apply through the audited gate");
 
     // gpm_install_raw's Mount step -- through the standard supervisor gate,
     // stamped b"K_GPM" instead of b"K_SHELL"/b"K_AI".
     gos_supervisor::apply_cypher_mutation(
         CypherMutation::AddEdge { from: pkg_id, to: root_id, edge_kind: ReceptiveEdgeKind::Mount },
-        *b"K_GPM\0\0\0\0\0\0\0\0\0\0\0",
+        GPM_SOURCE,
     )
     .expect("gpm install's mount mutation must apply through the standard gate");
+
+    // Both mutations (CreateNode + Mount) must reach the audit ring, not
+    // just the Mount half -- this is the regression coverage for the gap
+    // ADR-019 slice 0 closed.
+    assert_eq!(
+        gos_runtime::audit_ring_total(),
+        audit_baseline + 2,
+        "gpm install emits 2 audit entries (CreateNode + Mount), both stamped K_GPM"
+    );
+    let mut audited_sources = 0;
+    while let Some(env) = gos_runtime::drain_control_plane() {
+        if env.kind == gos_protocol::ControlPlaneMessageKind::MutationAudit {
+            assert_eq!(env.subject, GPM_SOURCE, "every gpm audit envelope carries K_GPM");
+            audited_sources += 1;
+        }
+    }
+    assert_eq!(audited_sources, 2, "both CreateNode and Mount envelopes observed on the queue");
 
     // gpm_list_raw's read step: walk packages.root's edges (inbound, since
     // the package is `from` and packages.root is `to`) and find the Mount.

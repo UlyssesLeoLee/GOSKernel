@@ -10,11 +10,12 @@ host-testing = []
 
 [dependencies]
 gos-protocol = { path = "../gos-protocol" }
-gos-runtime = { path = "../gos-runtime" }
+gos-runtime = { path = "../gos-runtime", default-features = false }
 gos-cypher-mut = { path = "../gos-cypher-mut" }
 gos-mutation-dispatch = { path = "../gos-mutation-dispatch" }
 gos-sign = { path = "../gos-sign" }
 gos-rewrite = { path = "../gos-rewrite" }
+gos-loader = { path = "../gos-loader" }
 k-vmm = { path = "../k-vmm", optional = true }
 spin = "0.9"
 x86_64 = "0.14"

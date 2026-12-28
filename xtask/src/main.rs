@@ -25,8 +25,8 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Arc,
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+    Arc, Mutex,
 };
 use std::thread;
 use std::time::{Duration, Instant};
@@ -80,7 +80,7 @@ fn main() -> ExitCode {
 
 fn print_help() {
     println!(
-        "gos-xtask\n\nverbs:\n  check               cargo check -p gos-kernel (kernel target)\n  test                run every host-side harness\n  lint                cargo clippy on kernel + each host harness, -D warnings\n  image [--release]   build a UEFI disk image (ADR-018) from the compiled kernel\n  run [--release]     interactive QEMU+OVMF boot with the full dev flag set (was `cargo run`)\n  qemu [--release]    boot kernel under QEMU+OVMF; pass once steady-state marker seen\n  check-interfaces    verify interfaces/plugins.yaml matches Rust builtin_bundle\n  all                 check + test + lint + check-interfaces (default)\n  verify              alias for all\n  help                this message"
+        "gos-xtask\n\nverbs:\n  check               cargo check -p gos-kernel (kernel target)\n  test [filter]       run every host-tests/*-harness in parallel\n  lint                cargo clippy on kernel + each host harness, -D warnings\n  image [--release]   build a UEFI disk image (ADR-018) from the compiled kernel\n  run [--release]     interactive QEMU+OVMF boot with the full dev flag set (was `cargo run`)\n  qemu [--release]    boot kernel under QEMU+OVMF; pass once steady-state marker seen\n  check-interfaces    verify interfaces/plugins.yaml matches Rust builtin_bundle\n  all                 check + test + lint + check-interfaces (default)\n  verify              alias for all\n  help                this message"
     );
 }
 
@@ -98,18 +98,15 @@ fn run_check(root: &Path) -> Result<(), u8> {
 }
 
 fn run_test(root: &Path) -> Result<(), u8> {
-    let harnesses = [
-        "host-tests/gos-supervisor-harness",
-        "host-tests/gos-runtime-harness",
-        "host-tests/gos-gfx-harness",
-    ];
-    for harness in harnesses {
-        println!("xtask: cargo test in {}", harness);
-        let status = Command::new("cargo")
-            .arg("test")
-            .current_dir(root.join(harness))
-            .status();
-        forward_status(status)?;
+    let filter = env::args().nth(2).unwrap_or_default();
+    let harnesses = discover_harnesses(root, &filter)?;
+    run_harnesses(root, &harnesses)?;
+    if !filter.is_empty() {
+        return Ok(());
+    }
+    if !cfg!(windows) {
+        println!("xtask: skipping gos-gfx-bridge-host (its config targets Windows)");
+        return Ok(());
     }
 
     // Phase I.1.1 — gos-gfx-bridge-host runs under the *stable*
@@ -120,7 +117,7 @@ fn run_test(root: &Path) -> Result<(), u8> {
     // through `rustup run stable cargo test` here instead of
     // delegating to the default toolchain.  When the kernel nightly
     // pin advances past the blockers, this branch collapses back
-    // into the loop above.
+    // into the harness runner above.
     let bridge_host = "crates/gos-gfx-bridge-host";
     println!("xtask: rustup run stable cargo test in {}", bridge_host);
     let status = Command::new("rustup")
@@ -131,6 +128,78 @@ fn run_test(root: &Path) -> Result<(), u8> {
     forward_status(status)?;
 
     Ok(())
+}
+
+/// Every `host-tests/*-harness` crate whose name contains `filter`.
+fn discover_harnesses(root: &Path, filter: &str) -> Result<Vec<PathBuf>, u8> {
+    let entries = std::fs::read_dir(root.join("host-tests")).map_err(|err| {
+        eprintln!("xtask: cannot list host-tests: {err}");
+        2u8
+    })?;
+    let mut found: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            let name = p.file_name().unwrap_or_default().to_string_lossy();
+            name.ends_with("-harness") && name.contains(filter) && p.join("Cargo.toml").is_file()
+        })
+        .collect();
+    found.sort();
+    if found.is_empty() {
+        eprintln!("xtask: no harness matches '{filter}'");
+        return Err(2);
+    }
+    Ok(found)
+}
+
+/// Runs harnesses in parallel.  Each worker keeps its own target directory:
+/// cargo locks a target directory for the whole build, and a private one lets
+/// the shared kernel crates be compiled once per worker instead of per harness.
+fn run_harnesses(root: &Path, harnesses: &[PathBuf]) -> Result<(), u8> {
+    let workers = thread::available_parallelism().map_or(1, |n| n.get()).min(harnesses.len());
+    println!("xtask: {} harnesses on {} workers", harnesses.len(), workers);
+    let next = AtomicUsize::new(0);
+    let failed = Mutex::new(Vec::new());
+    thread::scope(|scope| {
+        for worker in 0..workers {
+            let (next, failed) = (&next, &failed);
+            let target = cargo_target_dir(root).join("host-tests").join(worker.to_string());
+            scope.spawn(move || {
+                while let Some(dir) = harnesses.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let name = dir.file_name().unwrap_or_default().to_string_lossy();
+                    let output = Command::new("cargo")
+                        .args(["test", "--locked", "--quiet"])
+                        .env("CARGO_TARGET_DIR", &target)
+                        .env("RUSTFLAGS", "-Awarnings")
+                        .current_dir(dir)
+                        .output();
+                    match output {
+                        Ok(out) if out.status.success() => println!("  ok    {name}"),
+                        Ok(out) => {
+                            println!(
+                                "  FAIL  {name}\n{}{}",
+                                String::from_utf8_lossy(&out.stdout),
+                                String::from_utf8_lossy(&out.stderr)
+                            );
+                            failed.lock().unwrap().push(name.into_owned());
+                        }
+                        Err(err) => {
+                            println!("  FAIL  {name}: cannot run cargo: {err}");
+                            failed.lock().unwrap().push(name.into_owned());
+                        }
+                    }
+                }
+            });
+        }
+    });
+    let failed = failed.into_inner().unwrap();
+    println!("xtask: {} passed, {} failed", harnesses.len() - failed.len(), failed.len());
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        eprintln!("xtask: failed: {}", failed.join(", "));
+        Err(1)
+    }
 }
 
 fn run_lint(root: &Path) -> Result<(), u8> {
@@ -146,14 +215,16 @@ fn run_lint(root: &Path) -> Result<(), u8> {
     //                                  clippy::<group>`.
     let lint_args = ["--", "-D", "warnings", "-A", "clippy::all"];
 
-    println!("xtask: cargo clippy -p gos-kernel  (rustc warnings denied)");
-    let mut kernel = vec!["clippy", "-p", "gos-kernel"];
-    kernel.extend(lint_args);
-    let status = Command::new("cargo")
-        .args(&kernel)
-        .current_dir(root)
-        .status();
-    forward_status(status)?;
+    for features in ["", "analytics"] {
+        println!("xtask: cargo clippy -p gos-kernel --features '{features}'  (rustc warnings denied)");
+        let mut kernel = vec!["clippy", "-p", "gos-kernel", "--features", features];
+        kernel.extend(lint_args);
+        let status = Command::new("cargo")
+            .args(&kernel)
+            .current_dir(root)
+            .status();
+        forward_status(status)?;
+    }
 
     let harnesses = [
         "host-tests/gos-supervisor-harness",

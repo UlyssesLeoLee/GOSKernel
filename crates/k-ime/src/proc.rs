@@ -1,102 +1,96 @@
 // ── Main processing ───────────────────────────────────────────────────────────
-// Responsibility: run the IME state machine.
-//   - Mode control: switch between ASCII and Pinyin modes.
-//   - Key input (ASCII mode): pass through directly.
-//   - Key input (Pinyin mode): compose, lookup candidates, commit selection.
-// Produces zero or more bytes to emit to Shell.
+// Responsibility: run the composition the input belongs to.  Returns the text
+// for the shell; the desktop's text goes into a ring of its own.
 
-use gos_protocol::{ExecutorContext, IME_MODE_ASCII, IME_MODE_ZH_PINYIN};
+use alloc::string::String;
+use core::sync::atomic::Ordering::Relaxed;
 
-/// Bytes to send to the Shell node (maximum: one committed CJK string ≤ 32 bytes).
-pub struct Output {
-    /// Byte buffer — valid range is `[0..len]`.
-    pub buf: [u8; 64],
-    pub len: usize,
+use gos_hal::keys::{COMPOSE, COMPOSED};
+use gos_ime::{Engine, Key};
+use gos_protocol::keys::{self, KeyPress, Named};
+use gos_protocol::IME_MODE_ZH_PINYIN;
+
+use super::pre::Input;
+use super::{with_service, Service, ANSWERED, COMPOSES};
+
+pub fn process(input: Input) -> String {
+    let desktop = matches!(input, Input::DesktopKeys | Input::DesktopToggle | Input::DesktopCancel);
+    let text = with_service(|service| match input {
+        Input::ModeControl { val } => {
+            service.shell.set_chinese(val == IME_MODE_ZH_PINYIN);
+            String::new()
+        }
+        Input::Key { byte } => shell_byte(&mut service.shell, byte),
+        Input::DesktopToggle => {
+            let on = !service.desktop.chinese();
+            service.desktop.set_chinese(on);
+            COMPOSES.store(on, Relaxed);
+            String::new()
+        }
+        Input::DesktopCancel => {
+            service.desktop.clear();
+            String::new()
+        }
+        Input::DesktopKeys => {
+            while let Some(press) = COMPOSE.pop() {
+                desktop_key(service, press);
+            }
+            String::new()
+        }
+    });
+    if desktop {
+        ANSWERED.fetch_add(1, Relaxed);
+    }
+    text
 }
 
-impl Output {
-    fn empty() -> Self { Self { buf: [0; 64], len: 0 } }
-
-    fn push_bytes(&mut self, src: &[u8]) {
-        let room = self.buf.len() - self.len;
-        let n = src.len().min(room);
-        self.buf[self.len..self.len + n].copy_from_slice(&src[..n]);
-        self.len += n;
+/// The shell shows the letters itself and takes any choice as the end of the
+/// composition, so the rest is converted along with it.
+fn shell_byte(engine: &mut Engine, byte: u8) -> String {
+    if !engine.chinese() {
+        return char::from(byte).into();
     }
-
-    fn push_byte(&mut self, b: u8) {
-        if self.len < self.buf.len() {
-            self.buf[self.len] = b;
-            self.len += 1;
-        }
-    }
-}
-
-/// Run the IME state machine and produce the bytes to forward to Shell.
-pub unsafe fn process(ctx: *mut ExecutorContext, input: super::pre::Input) -> Option<Output> {
-    let state = unsafe { super::state_mut(ctx) };
-    let mut out = Output::empty();
-
-    match input {
-        super::pre::Input::ModeControl { val } => {
-            state.mode = if val == IME_MODE_ZH_PINYIN {
-                IME_MODE_ZH_PINYIN
-            } else {
-                IME_MODE_ASCII
-            };
-            super::clear_composition(state);
-            // No bytes to emit on mode switch.
-        }
-
-        super::pre::Input::Key { byte } => {
-            if state.mode == IME_MODE_ASCII {
-                out.push_byte(byte);
-            } else {
-                process_pinyin(state, byte, &mut out);
+    let key = match byte {
+        0x08 | 0x7F => Key::Backspace,
+        0x1B | 0x03 => Key::Escape,
+        b'\n' | b'\r' => Key::Char(' '),
+        _ => Key::Char(byte.to_ascii_lowercase().into()),
+    };
+    let mut text = engine.key(key).commit;
+    if !matches!(byte, b'a'..=b'z' | b'A'..=b'Z' | 0x08 | 0x7F) {
+        for _ in 0..8 {
+            text += &engine.key(Key::Char(' ')).commit;
+            if !engine.is_composing() {
+                break;
             }
         }
+        engine.clear();
     }
-
-    Some(out)
+    text
 }
 
-/// Pinyin composition state machine.
-fn process_pinyin(state: &mut super::ImeState, byte: u8, out: &mut Output) {
-    match byte {
-        b'a'..=b'z' | b'A'..=b'Z' if state.len < state.composing.len() => {
-            state.composing[state.len] = super::normalize_letter(byte);
-            state.len += 1;
-        }
-        b'a'..=b'z' | b'A'..=b'Z' => {}
-        0x08 | 0x7F if state.len > 0 => {
-            state.len -= 1;
-            state.composing[state.len] = 0;
-        }
-        0x08 | 0x7F => {}
-        0x1B | 0x03 => super::clear_composition(state),
-        b'1'..=b'9' => commit_into(state, usize::from(byte - b'1'), out),
-        b' ' | b'\n' | b'\r' => commit_into(state, 0, out),
-        _ if super::is_ascii_punctuation(byte) => {
-            if state.len > 0 {
-                commit_into(state, 0, out);
-            }
-            out.push_byte(byte);
-        }
-        _ => {}
+fn desktop_key(service: &mut Service, press: KeyPress) {
+    let engine = &mut service.desktop;
+    let key = match press.key {
+        keys::Key::Char(c) => Some(Key::Char(c)),
+        keys::Key::Named(name) => match name {
+            Named::Backspace => Some(Key::Backspace),
+            Named::Enter => Some(Key::Enter),
+            Named::Escape => Some(Key::Escape),
+            Named::Up => Some(Key::Up),
+            Named::Down => Some(Key::Down),
+            Named::PageUp => Some(Key::PageUp),
+            Named::PageDown => Some(Key::PageDown),
+            _ => None,
+        },
+    };
+    let command = press.mods & (keys::CTRL | keys::ALT) != 0;
+    let outcome = key.filter(|_| !command).map(|k| engine.key(k)).unwrap_or_default();
+    for c in outcome.commit.chars() {
+        COMPOSED.push(KeyPress { key: keys::Key::Char(c), mods: 0 });
     }
-}
-
-/// Commit the current composition (first matching candidate or raw bytes) into `out`.
-fn commit_into(state: &mut super::ImeState, selector: usize, out: &mut Output) {
-    if state.len == 0 {
-        return;
+    service.learned.extend(outcome.learned);
+    if !outcome.consumed {
+        COMPOSED.push(press);
     }
-    let composing = &state.composing[..state.len];
-    if let Some(entry) = super::lookup_candidate(composing) {
-        let index = selector.min(entry.choices.len().saturating_sub(1));
-        out.push_bytes(entry.choices[index].as_bytes());
-    } else {
-        out.push_bytes(composing);
-    }
-    super::clear_composition(state);
 }

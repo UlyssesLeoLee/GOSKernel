@@ -138,6 +138,21 @@ unsafe fn init_hal_state() {
         let stack_start = VirtAddr::from_ptr(core::ptr::addr_of!(STACK) as *const ());
         stack_start + STACK_SIZE
     };
+    // ── RSP0 (process-scheduler spec step A) ───────────────────────────────
+    // Every CPL3->CPL0 transition whose IDT gate does NOT name an IST index
+    // (i.e. every ordinary maskable interrupt -- PIT, keyboard, ...; only
+    // #DF/#PF/#GP/#SS above have their own IST slots) uses this instead.
+    // Unset (0) is harmless only as long as no ring3 code ever runs with
+    // interrupts enabled -- every ring3 boot probe today deliberately keeps
+    // IF=0 for exactly this reason (see ring3_probe.rs's own doc comment).
+    // A real scheduled process needs interrupts on to be preemptible at
+    // all, so this has to exist before that's true, not after.
+    state.tss.privilege_stack_table[0] = {
+        const STACK_SIZE: usize = 4096 * 8;
+        static mut STACK: [u8; STACK_SIZE] = [0; STACK_SIZE];
+        let stack_start = VirtAddr::from_ptr(core::ptr::addr_of!(STACK) as *const ());
+        stack_start + STACK_SIZE
+    };
 
     state.selectors.code_selector = state.gdt.add_entry(Descriptor::kernel_code_segment());
     // Phase E.2.1: kernel data segment, installed immediately after the

@@ -6,7 +6,7 @@ use std::sync::{
 use gos_protocol::{
     CapabilitySpec, ClaimId, ClaimPolicy, DomainId, ExecutionLaneClass, LeaseEpoch,
     ModuleAbiV1, ModuleCallStatus, ModuleDependencySpec, ModuleDescriptor, ModuleEntry,
-    ModuleFaultPolicy, ModuleHandle, ModuleId, ModuleImageFormat, ModuleImageSegment,
+    ModuleEntryPoint, ModuleFaultPolicy, ModuleHandle, ModuleId, ModuleImageFormat, ModuleImageSegment,
     ModuleLifecycle, ModuleSegmentKind, NodeInstanceId, PreemptPolicy, RESOURCE_DISPLAY_CONSOLE,
     MODULE_ABI_VERSION,
 };
@@ -115,9 +115,10 @@ const PROVIDER: ModuleDescriptor = ModuleDescriptor {
     exports: TEST_EXPORTS,
     imports: &[],
     segments: TEST_SEGMENTS,
-    entry: TEST_ENTRY,
+    entry: ModuleEntryPoint::Native(TEST_ENTRY),
     signature: None,
     flags: 0,
+    image_bytes: &[],
 };
 
 const MISSING_DEPS: &[ModuleDependencySpec] = &[ModuleDependencySpec {
@@ -137,9 +138,10 @@ const CONSUMER: ModuleDescriptor = ModuleDescriptor {
     exports: &[],
     imports: &[],
     segments: TEST_SEGMENTS,
-    entry: ModuleEntry::NONE,
+    entry: ModuleEntryPoint::NONE,
     signature: None,
     flags: 0,
+    image_bytes: &[],
 };
 
 fn reset_state() {
@@ -365,9 +367,10 @@ fn incompatible_module_abi_version_is_rejected_at_bring_up() {
         exports: &[],
         imports: &[],
         segments: TEST_SEGMENTS,
-        entry: TEST_ENTRY,
+        entry: ModuleEntryPoint::Native(TEST_ENTRY),
         signature: None,
         flags: 0,
+        image_bytes: &[],
     };
 
     let handle = install_module(FUTURE_MAJOR_ABI).expect("install does not check abi");
@@ -411,9 +414,10 @@ fn rolled_back_module_can_be_retried_after_dependency_is_installed() {
         exports: &[],
         imports: &[],
         segments: TEST_SEGMENTS,
-        entry: ModuleEntry::NONE,
+        entry: ModuleEntryPoint::NONE,
         signature: None,
         flags: 0,
+        image_bytes: &[],
     };
     install_module(PROVIDED_DEP).expect("install missing dependency");
 
@@ -607,9 +611,10 @@ fn signature_gate_honours_security_policy() {
         exports: &[],
         imports: &[],
         segments: TEST_SEGMENTS,
-        entry: TEST_ENTRY,
+        entry: ModuleEntryPoint::Native(TEST_ENTRY),
         signature: Some(SIG),
         flags: 0,
+        image_bytes: &[],
     };
 
     unsafe extern "C" fn always_reject(
@@ -712,9 +717,10 @@ fn user_level_module_is_rejected_at_start() {
         exports: &[],
         imports: &[],
         segments: TEST_SEGMENTS,
-        entry: TEST_ENTRY,
+        entry: ModuleEntryPoint::Native(TEST_ENTRY),
         signature: None,
         flags: MODULE_FLAG_USER,
+        image_bytes: &[],
     };
 
     let user_module = install_module(USER_MODULE).expect("install");
@@ -738,6 +744,60 @@ fn user_level_module_is_rejected_at_start() {
     let snap = snapshot().expect("snapshot");
     assert_eq!(snap.live_instances, 0, "rollback must free the instance instantiate_module created");
     assert_eq!(snap.isolated_domains, 0, "rollback must free the domain map_module created");
+}
+
+// ADR-019 §五 Phase 1 step E — the narrowed gate only rejects Native+User
+// (never meaningful); Loaded+User must now reach the real dispatch path
+// (enter_loaded_module -> ring3_enter_domain) instead of being blocked
+// unconditionally the way EVERY Privilege::User module used to be.
+//
+// Registers a fake ring3-entry function so this is host-testable without
+// real hardware: ring3_enter_domain always calls through the registered
+// function pointer regardless of host vs kernel target (only the CR3
+// switch itself is a host-testing no-op), so a module reaching Running
+// here is genuine end-to-end proof the gate + dispatch plumbing works,
+// not just that the gate got out of the way.
+#[test]
+fn loaded_user_module_reaches_running_via_registered_ring3_entry() {
+    use gos_protocol::MODULE_FLAG_USER;
+
+    unsafe extern "C" fn fake_ring3_entry(_entry_va: u64, _stack_top: u64, _user_cs: u64, _user_ss: u64) {
+        // Host-testing stand-in for a synchronous ring3 excursion that
+        // completes immediately -- proves the registration + indirect
+        // call plumbing itself, not real hardware ring3 entry.
+    }
+
+    let _guard = test_guard();
+    reset_state();
+    bootstrap(0);
+
+    gos_supervisor::register_ring3_entry(fake_ring3_entry, 0x2b, 0x23);
+
+    const LOADED_USER_MODULE: ModuleDescriptor = ModuleDescriptor {
+        abi_version: MODULE_ABI_VERSION,
+        module_id: ModuleId::from_ascii("MOD.LOADEDUSR"),
+        name: "MOD_LOADED_USER",
+        version: 1,
+        image_format: ModuleImageFormat::ElfShared,
+        fault_policy: ModuleFaultPolicy::Manual,
+        dependencies: &[],
+        permissions: &[],
+        exports: &[],
+        imports: &[],
+        segments: &[],
+        entry: ModuleEntryPoint::Loaded { entry_offset: 0 },
+        signature: None,
+        flags: MODULE_FLAG_USER,
+        image_bytes: &[],
+    };
+
+    let handle = install_module(LOADED_USER_MODULE).expect("install");
+    let report = realize_boot_modules().expect("realize must not abort");
+    assert_eq!(report.failed_modules, 0, "Loaded+User must not be rejected by the narrowed gate");
+    assert_eq!(
+        module_lifecycle(handle).expect("lifecycle"),
+        ModuleLifecycle::Running
+    );
 }
 
 // ── Phase B.4.3 regression: CPU fault dispatch hook ──────────────────────────
@@ -1229,6 +1289,149 @@ fn apply_cypher_mutation_happy_path_emits_audited_envelope() {
     }
 }
 
+// ADR-019 slice 0 — CreateNode used to bypass the audited-envelope gate
+// entirely at two live call sites (k-shell::gpm_install_raw,
+// k-chat::ai_approve), both dropping straight to
+// gos_cypher_mut::apply_mutation against a bare RuntimeDispatcher because
+// apply_cypher_mutation is edge-scoped and rejects CreateNode outright
+// (see its own CreateNode arm). apply_cypher_create_node closes that gap
+// with a sibling function scoped to node creation.
+#[test]
+fn apply_cypher_create_node_emits_audited_envelope() {
+    use gos_protocol::{ControlPlaneMessageKind, EntryPolicy, ExecutorId, RuntimeNodeType};
+    use gos_supervisor::apply_cypher_create_node;
+
+    let _guard = test_guard();
+    reset_state();
+    gos_supervisor::bootstrap(0);
+    gos_runtime::reset();
+
+    while gos_runtime::drain_control_plane().is_some() {}
+    let audit_baseline = gos_runtime::audit_ring_total();
+
+    let source = *b"K_HARNESS\0\0\0\0\0\0\0";
+    let node_id = apply_cypher_create_node(
+        RuntimeNodeType::Vector,
+        EntryPolicy::Manual,
+        ExecutorId::ZERO,
+        source,
+    )
+    .expect("CreateNode through gate");
+
+    // The node must actually exist in the runtime -- not just an id
+    // handed back without a backing registration.
+    assert!(
+        gos_runtime::node_summary_by_id(node_id).is_some(),
+        "created node resolves in the runtime"
+    );
+
+    let mut audited_seen = false;
+    while let Some(env) = gos_runtime::drain_control_plane() {
+        if env.kind == ControlPlaneMessageKind::MutationAudit {
+            assert_eq!(env.subject, source, "envelope carries source");
+            audited_seen = true;
+        }
+    }
+    assert!(
+        audited_seen,
+        "MutationAudit envelope must reach the runtime queue for CreateNode"
+    );
+
+    assert_eq!(
+        gos_runtime::audit_ring_total(),
+        audit_baseline + 1,
+        "audit ring increments on successful CreateNode gate apply"
+    );
+    use gos_protocol::ControlPlaneEnvelope;
+    let mut ring: [Option<ControlPlaneEnvelope>; 4] = [None; 4];
+    let n = gos_runtime::snapshot_audit_ring(&mut ring);
+    assert!(n >= 1);
+    let head = ring[0].expect("newest audit entry");
+    assert_eq!(head.kind, ControlPlaneMessageKind::MutationAudit);
+    assert_eq!(head.subject, source);
+}
+
+// ADR-019 §五-6 (`fork`) — fork_process clones a parent node's Use/Call
+// out-edges onto a freshly minted child, per the ADR §二 fork-a graph
+// half ("capability edges", not memory -- see fork_process's own doc
+// comment). Verifies: child gets the same node_type/entry_policy/
+// executor_id as parent; Use/Call edges are cloned 1:1 to the same
+// targets; a Mount edge (not a capability edge) is NOT cloned; an
+// unknown parent is rejected cleanly.
+#[test]
+fn fork_process_clones_use_and_call_edges_only() {
+    use gos_cypher_mut::{CypherMutation, MutationError, ReceptiveEdgeKind};
+    use gos_protocol::{
+        EntryPolicy, ExecutorId, GraphEdgeDirection, GraphEdgeSummary, NodeId, RuntimeEdgeType,
+        RuntimeNodeType,
+    };
+    use gos_supervisor::{
+        apply_cypher_create_node, apply_cypher_mutation, fork_process, MUTATION_GATE_FORK_SOURCE_UNKNOWN,
+    };
+
+    let _guard = test_guard();
+    reset_state();
+    gos_supervisor::bootstrap(0);
+    gos_runtime::reset();
+
+    let source = *b"K_HARNESS\0\0\0\0\0\0\0";
+    let mint = || {
+        apply_cypher_create_node(RuntimeNodeType::Vector, EntryPolicy::Manual, ExecutorId::ZERO, source)
+            .expect("CreateNode")
+    };
+    let parent = mint();
+    let target_use = mint();
+    let target_call = mint();
+    let target_mount = mint();
+
+    apply_cypher_mutation(
+        CypherMutation::AddEdge { from: parent, to: target_use, edge_kind: ReceptiveEdgeKind::Use },
+        source,
+    )
+    .expect("parent Use edge");
+    apply_cypher_mutation(
+        CypherMutation::AddEdge { from: parent, to: target_call, edge_kind: ReceptiveEdgeKind::Call },
+        source,
+    )
+    .expect("parent Call edge");
+    apply_cypher_mutation(
+        CypherMutation::AddEdge { from: parent, to: target_mount, edge_kind: ReceptiveEdgeKind::Mount },
+        source,
+    )
+    .expect("parent Mount edge (not cloned by fork)");
+
+    let child = fork_process(parent, source).expect("fork_process");
+    assert_ne!(child, parent, "fork must mint a fresh node");
+
+    let parent_summary = gos_runtime::node_summary_by_id(parent).expect("parent summary");
+    let child_summary = gos_runtime::node_summary_by_id(child).expect("child summary");
+    assert_eq!(child_summary.node_type, parent_summary.node_type);
+    assert_eq!(child_summary.entry_policy, parent_summary.entry_policy);
+    assert_eq!(child_summary.executor_id, parent_summary.executor_id);
+
+    let mut child_edges = [GraphEdgeSummary::EMPTY; 16];
+    let (_total, returned) =
+        gos_runtime::edge_page_for_node(child_summary.vector, 0, &mut child_edges).expect("child edge page");
+    let outbound: std::vec::Vec<_> = child_edges[..returned]
+        .iter()
+        .filter(|e| e.direction == GraphEdgeDirection::Outbound)
+        .collect();
+    assert_eq!(outbound.len(), 2, "only Use+Call cloned, Mount excluded");
+    assert!(outbound.iter().any(|e| e.edge_type == RuntimeEdgeType::Use
+        && gos_runtime::node_id_for_vec(e.to_vector) == Some(target_use)));
+    assert!(outbound.iter().any(|e| e.edge_type == RuntimeEdgeType::Call
+        && gos_runtime::node_id_for_vec(e.to_vector) == Some(target_call)));
+
+    // --- Unknown parent: gate short-circuits, no child minted ---
+    let ghost = NodeId([0xEE; 16]);
+    match fork_process(ghost, source) {
+        Err(MutationError::DispatcherRejected(tag)) => {
+            assert_eq!(tag, MUTATION_GATE_FORK_SOURCE_UNKNOWN, "fork source unknown tag")
+        }
+        other => panic!("expected DispatcherRejected(FORK_SOURCE_UNKNOWN), got {:?}", other),
+    }
+}
+
 // Phase H.1.x.5 — degraded-module gate rejection.
 //
 // Install PROVIDER under the supervisor, register a matching runtime
@@ -1423,4 +1626,156 @@ fn capability_check_agrees_with_real_claim_resource_lifecycle() {
         !capability_check(&no_edges, instance_node, resource_node),
         "capability_check must agree no Grant path exists once the real claim is released"
     );
+}
+
+// ── Phase 1 step I: fault injection ───────────────────────────────────────
+//
+// install_loaded_module's first step is gos_loader::elf::parse, which
+// already returns Err(ElfError) cleanly for both a too-short buffer and
+// one with a corrupted e_ident magic (crates/gos-loader/src/elf.rs) --
+// this test proves that rejection actually propagates all the way through
+// install_loaded_module -> SupervisorError::ModuleRejected instead of
+// panicking or silently installing a garbage module.
+// ── ADR-019 §五 Phase 1 step F: module-layer fork bridge ──────────────────
+//
+// fork_module_domain gives a Running, isolated-domain module's forked
+// child a real CoW-cloned k_vmm domain (a second ModuleRecord, not just a
+// graph node). Verifies: a distinct handle is minted; it lands at
+// Mapped (memory ready, no instance -- fork_module_domain's doc comment
+// explains why: no saved ring3 register context exists anywhere yet, so
+// there's no resume point to make it schedulable from); the supervisor-
+// wide isolated-domain count grows by one; and the bridge is rejected
+// cleanly for a not-yet-Running module and for an unknown handle.
+#[test]
+fn fork_module_domain_clones_a_running_modules_isolated_domain() {
+    let _guard = test_guard();
+    reset_state();
+    bootstrap(0);
+
+    let provider = install_module(PROVIDER).expect("provider install");
+    realize_boot_modules().expect("realize");
+    let before = snapshot().expect("snapshot before fork");
+    assert_eq!(before.isolated_domains, 1);
+
+    let child = gos_supervisor::fork_module_domain(provider).expect("fork_module_domain");
+    assert_ne!(child, provider, "fork must mint a distinct ModuleRecord");
+    assert_eq!(
+        module_lifecycle(child).expect("child lifecycle"),
+        ModuleLifecycle::Mapped,
+        "a forked child's domain is ready but it has no instance/resume point yet"
+    );
+
+    let after = snapshot().expect("snapshot after fork");
+    assert_eq!(
+        after.isolated_domains, 2,
+        "the child's CoW-cloned domain must count as a real isolated domain"
+    );
+
+    // Not Running yet (still Installed, no realize_boot_modules) -> rejected.
+    let consumer = install_module(CONSUMER).expect("install consumer");
+    assert_eq!(
+        gos_supervisor::fork_module_domain(consumer),
+        Err(SupervisorError::InvalidState)
+    );
+
+    // Unknown handle -> rejected, not a panic.
+    assert_eq!(
+        gos_supervisor::fork_module_domain(gos_protocol::ModuleHandle::ZERO),
+        Err(SupervisorError::ModuleNotFound)
+    );
+}
+
+// fork_process's best-effort module-domain bridge: a graph node whose
+// plugin_id happens to equal an installed, Running module's module_id
+// (the same identity convention CycleRule's fault routing relies on)
+// triggers fork_module_domain as a side effect of the ordinary graph-
+// level fork. This is the wiring fork_process_clones_use_and_call_edges_
+// only deliberately doesn't exercise (its parent node uses
+// PROVISIONAL_PLUGIN_ID, so the bridge no-ops for it) -- this test picks
+// a parent that DOES resolve to a real module.
+#[test]
+fn fork_process_bridges_to_a_real_module_domain_when_parent_is_a_real_module() {
+    use gos_cypher_mut::MutationError;
+    use gos_protocol::{EntryPolicy, ExecutorId, NodeSpec, PluginId, RuntimeNodeType, VectorAddress};
+    use gos_supervisor::fork_process;
+
+    let _guard = test_guard();
+    reset_state();
+    bootstrap(0);
+    gos_runtime::reset();
+
+    install_module(PROVIDER).expect("provider install");
+    realize_boot_modules().expect("realize");
+    let before = snapshot().expect("snapshot before fork").isolated_domains;
+
+    // MOD.PROVIDER's ModuleId and this PluginId share the same bytes --
+    // the exact identity convention gos_supervisor::fork_process and
+    // CycleRule's fault routing both already rely on.
+    const PID: PluginId = PluginId::from_ascii("MOD.PROVIDER");
+    const VA: VectorAddress = VectorAddress::new(3, 3, 3, 1);
+    let node_id = gos_protocol::derive_node_id(PID, "fork.parent");
+    let spec = NodeSpec {
+        node_id,
+        local_node_key: "fork.parent",
+        node_type: RuntimeNodeType::Vector,
+        entry_policy: EntryPolicy::Manual,
+        executor_id: ExecutorId::ZERO,
+        state_schema_hash: 0,
+        permissions: &[],
+        exports: &[],
+        vector_ref: None,
+    };
+    gos_runtime::register_node(PID, VA, spec).expect("register real-module-backed node");
+
+    let source = *b"K_HARNESS\0\0\0\0\0\0\0";
+    let child: Result<gos_protocol::NodeId, MutationError> = fork_process(node_id, source);
+    child.expect("fork_process must still succeed at the graph level");
+
+    let after = snapshot().expect("snapshot after fork").isolated_domains;
+    assert_eq!(
+        after,
+        before + 1,
+        "fork_process must trigger the module-domain bridge for a real-module-backed parent"
+    );
+}
+
+#[test]
+fn install_loaded_module_rejects_truncated_elf() {
+    let _guard = test_guard();
+    reset_state();
+    bootstrap(0);
+
+    // Too short to even hold e_ident (ElfError::TooSmall).
+    let truncated = [0u8; 16];
+    assert_eq!(
+        gos_supervisor::install_loaded_module(&truncated),
+        Err(SupervisorError::ModuleRejected),
+        "a buffer shorter than the ELF header must be rejected, not panic"
+    );
+
+    let snap = snapshot().expect("snapshot");
+    assert_eq!(snap.live_instances, 0, "a rejected install must not leak any state");
+}
+
+#[test]
+fn install_loaded_module_rejects_bad_magic() {
+    let _guard = test_guard();
+    reset_state();
+    bootstrap(0);
+
+    // 64 bytes (enough to pass the length check) but the magic bytes
+    // (0x7f 'E' 'L' 'F') are corrupted (ElfError::BadMagic).
+    let mut bad_magic = [0u8; 64];
+    bad_magic[0] = 0x7f;
+    bad_magic[1] = b'X'; // should be 'E'
+    bad_magic[2] = b'L';
+    bad_magic[3] = b'F';
+    assert_eq!(
+        gos_supervisor::install_loaded_module(&bad_magic),
+        Err(SupervisorError::ModuleRejected),
+        "a corrupted ELF magic must be rejected, not panic"
+    );
+
+    let snap = snapshot().expect("snapshot");
+    assert_eq!(snap.live_instances, 0, "a rejected install must not leak any state");
 }

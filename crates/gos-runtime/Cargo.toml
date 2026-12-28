@@ -8,3 +8,10 @@ gos-protocol = { path = "../gos-protocol" }
 gos-cypher-mut = { path = "../gos-cypher-mut" }
 gos-journal = { path = "../gos-journal" }
 spin = "0.9"
+gos-graph-analytics = { path = "../gos-graph-analytics", optional = true }
+
+# On by default so host harnesses exercise the metrics.  Every kernel crate must
+# depend on this one with `default-features = false`; gos-kernel asserts it.
+[features]
+default = ["analytics"]
+analytics = ["dep:gos-graph-analytics"]

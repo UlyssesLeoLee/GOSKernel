@@ -547,6 +547,7 @@ fn dispatch_text_command(
         }
     } else if super::looks_like_cypher_query(cmd) {
         let _ = super::dispatch_cypher_query(sink, state, cmd.trim());
+    } else if super::analytics::dispatch(sink, cmd) {
     } else if cmd == "help" {
         super::set_color(sink, 11, 0);
         super::print_str(sink, " command index\n");
@@ -600,105 +601,7 @@ fn dispatch_text_command(
         super::print_str(sink, "  graph health       holistic health report: faults, ring, metrics (like systemctl status)\n");
         super::print_str(sink, "  graph path <A> <B> BFS shortest path from node A to node B (like traceroute)\n");
         super::print_str(sink, "  graph cycles       detect directed cycles in the graph (like tsort cycle-check)\n");
-        super::print_str(sink, "  graph toposort     topological dependency ordering of all nodes (like tsort)\n");
-        super::print_str(sink, "  graph reachable <V> all nodes reachable from V via directed edges (like systemctl list-dependencies --all)\n");
-        super::print_str(sink, "  reachable <V>      alias for graph reachable\n");
-        super::print_str(sink, "  graph degree       in/out degree per node + hub identification (like ip -s link show)\n");
-        super::print_str(sink, "  degree / hub       aliases for graph degree\n");
-        super::print_str(sink, "  graph closeness    outgoing closeness centrality per node (like ping avg RTT census)\n");
-        super::print_str(sink, "  closeness / cc     aliases for graph closeness\n");
-        super::print_str(sink, "  graph eccentricity radius/diameter per node (BFS eccentricity, like traceroute hop bound)\n");
-        super::print_str(sink, "  eccentricity / ecc / radius  aliases for graph eccentricity\n");
-        super::print_str(sink, "  graph katz         incoming Katz centrality per node (walk-count influence, like netstat -s)\n");
-        super::print_str(sink, "  katz / kz          aliases for graph katz\n");
-        super::print_str(sink, "  graph pagerank     PageRank per node (random-walk authority, like top by signal weight)\n");
-        super::print_str(sink, "  pagerank / pr      aliases for graph pagerank\n");
-        super::print_str(sink, "  graph hits         HITS hub/authority scores (bipartite signal-forwarder vs cited-target)\n");
-        super::print_str(sink, "  hits / ha          aliases for graph hits\n");
-        super::print_str(sink, "  graph community    label-propagation community detection (subsystem clustering)\n");
-        super::print_str(sink, "  community / lpa    aliases for graph community\n");
-        super::print_str(sink, "  graph spanning     BFS spanning forest over all live nodes (minimal backbone)\n");
-        super::print_str(sink, "  spanning / span    aliases for graph spanning\n");
-        super::print_str(sink, "  graph color        greedy graph coloring — conflict-free scheduling domains\n");
-        super::print_str(sink, "  color / gcolor     aliases for graph color\n");
-        super::print_str(sink, "  graph mst          Prim's minimum spanning forest — minimum-cost routing backbone\n");
-        super::print_str(sink, "  mst / gmst         aliases for graph mst\n");
-        super::print_str(sink, "  graph density      E / (N*(N-1)) sparsity metric — how interconnected the graph is\n");
-        super::print_str(sink, "  density / gdensity aliases for graph density\n");
-        super::print_str(sink, "  graph clustering   Watts-Strogatz global clustering coefficient (triangle density ppm)\n");
-        super::print_str(sink, "  clustering / gcluster  aliases for graph clustering\n");
-        super::print_str(sink, "  graph assortativity  Newman degree assortativity r \u{2208} [\u{2212}1,+1] \u{2014} hubs-connect-to-hubs?\n");
-        super::print_str(sink, "  assortativity / gassort  aliases for graph assortativity\n");
-        super::print_str(sink, "  graph reciprocity  fraction of directed edges that are mutual (bidirectional)\n");
-        super::print_str(sink, "  reciprocity / grecip  aliases for graph reciprocity\n");
-        super::print_str(sink, "  graph modularity   Newman\u{2013}Girvan Q score of LPA community partition \u{2208} [0,1]\n");
-        super::print_str(sink, "  modularity / gmodq aliases for graph modularity\n");
-        super::print_str(sink, "  graph rich club <k>  density among nodes with degree > k \u{2208} [0,1]\n");
-        super::print_str(sink, "  richclub <k> / grichclub <k>  aliases for graph rich club\n");
-        super::print_str(sink, "  graph girth        length of shortest directed cycle (acyclic \u{2192} DAG)\n");
-        super::print_str(sink, "  ggirth             alias for graph girth\n");
-        super::print_str(sink, "  graph wiener       Wiener index W(G) = \u{2211} pairwise BFS distances + avg path length\n");
-        super::print_str(sink, "  gwiener            alias for graph wiener\n");
-        super::print_str(sink, "  graph harmonic     harmonic centrality HC[v] = \u{2211} 1/d(v,u) (disconnected-safe closeness)\n");
-        super::print_str(sink, "  gharm              alias for graph harmonic\n");
-        super::print_str(sink, "  graph peripheral   nodes with ecc == diameter (boundary of the graph)\n");
-        super::print_str(sink, "  gperiph            alias for graph peripheral\n");
-        super::print_str(sink, "  graph center       nodes with ecc == radius (centre of the graph)\n");
-        super::print_str(sink, "  gcenter            alias for graph center\n");
-        super::print_str(sink, "  graph diameter     combined center+peripheral view: radius/diameter + core/boundary nodes\n");
-        super::print_str(sink, "  gdiameter          alias for graph diameter\n");
-        super::print_str(sink, "  graph snapshot     save all topology metrics as a monitoring baseline\n");
-        super::print_str(sink, "  gsnapshot          alias for graph snapshot\n");
-        super::print_str(sink, "  graph compare      diff current metrics against the saved snapshot (delta view)\n");
-        super::print_str(sink, "  gcompare           alias for graph compare\n");
-        super::print_str(sink, "  graph predict <u> <v>  link prediction: CN, Jaccard, Adamic-Adar, RA for node pair\n");
-        super::print_str(sink, "  gpredict <u> <v>   alias for graph predict\n");
-        super::print_str(sink, "  graph efficiency   E(G) = \u{2211} 1/d(i,j) / (n*(n-1)) \u{2014} global network efficiency\n");
-        super::print_str(sink, "  geff               alias for graph efficiency\n");
-        super::print_str(sink, "  graph avg clustering  (1/n)\u{2211} CC(v) \u{2014} true Watts-Strogatz per-node average\n");
-        super::print_str(sink, "  gavgcc             alias for graph avg clustering\n");
-        super::print_str(sink, "  graph local efficiency  E_loc=(1/n)\u{2211} E(G_v) \u{2014} Latora-Marchiori local efficiency\n");
-        super::print_str(sink, "  gleff              alias for graph local efficiency\n");
-        super::print_str(sink, "  graph shortest <v> Dijkstra shortest paths from node <v> (directed, weighted)\n");
-        super::print_str(sink, "  shortest <v>       alias for graph shortest\n");
-        super::print_str(sink, "  graph articulation cut vertices whose removal disconnects the graph\n");
-        super::print_str(sink, "  garticulate        alias for graph articulation\n");
-        super::print_str(sink, "  graph bridges      cut edges whose removal disconnects the graph\n");
-        super::print_str(sink, "  gbridges           alias for graph bridges\n");
-        super::print_str(sink, "  graph eulerian     Eulerian circuit/path existence (visit every edge once)\n");
-        super::print_str(sink, "  geulerian / euler  aliases for graph eulerian\n");
-        super::print_str(sink, "  graph dag longest  longest directed path (critical path) in the DAG\n");
-        super::print_str(sink, "  gdaglongest / critical path  aliases for graph dag longest\n");
-        super::print_str(sink, "  graph dag layers   topological level per node (parallel execution layers)\n");
-        super::print_str(sink, "  gdaglayers / glayers  aliases for graph dag layers\n");
-        super::print_str(sink, "  graph domtree <v>  dominator tree from entry <v> (immediate dominator per node)\n");
-        super::print_str(sink, "  gdomtree <v> / dominator <v>  aliases for graph domtree\n");
-        super::print_str(sink, "  graph feedback arc  feedback arcs (back-edges that cause cycles in the graph)\n");
-        super::print_str(sink, "  gfas / feedback arc / gcycledges  aliases for graph feedback arc\n");
-        super::print_str(sink, "  graph bipartite match  maximum bipartite matching (Kuhn, optimal A\u{2194}B pairing)\n");
-        super::print_str(sink, "  gbimatch / bipartite match  aliases for graph bipartite match\n");
-        super::print_str(sink, "  graph 2ecc  2-edge-connected components (nodes resilient to any single link failure)\n");
-        super::print_str(sink, "  g2ecc / 2ecc / edge connected components  aliases for graph 2ecc\n");
-        super::print_str(sink, "  graph fvs   feedback vertex set (min nodes to remove to break all cycles)\n");
-        super::print_str(sink, "  gfvs / feedback vertex set  aliases for graph fvs\n");
-        super::print_str(sink, "  graph min cut  global minimum edge cut (Stoer-Wagner; edge connectivity \u{03ba}')\n");
-        super::print_str(sink, "  gmincut / min cut / edge connectivity  aliases for graph min cut\n");
-        super::print_str(sink, "  graph hamiltonian  Hamiltonian path/circuit (visits every node exactly once)\n");
-        super::print_str(sink, "  gham / hamiltonian  aliases for graph hamiltonian\n");
-        super::print_str(sink, "  graph chordal  chordal recognition: every 4+ cycle has a chord (LexBFS PEO)\n");
-        super::print_str(sink, "  gchordal / chordal  aliases for graph chordal\n");
-        super::print_str(sink, "  graph bcc  biconnected components (Tarjan; APs marked 255)\n");
-        super::print_str(sink, "  gbcc / biconnected / bcc  aliases for graph bcc\n");
-        super::print_str(sink, "  graph ebc  edge betweenness centrality (Brandes; link criticality)\n");
-        super::print_str(sink, "  gebc / edge between / ebc  aliases for graph ebc\n");
-        super::print_str(sink, "  graph kappa  vertex connectivity k(G) (Even 1975; min vertex cut)\n");
-        super::print_str(sink, "  gkappa / vertex connectivity / gvconn  aliases for graph kappa\n");
-        super::print_str(sink, "  graph edge color  edge colouring chi'(G): min IPC slots (Vizing 1964)\n");
-        super::print_str(sink, "  gedgecolor / edge color / gec  aliases for graph edge color\n");
-        super::print_str(sink, "  graph spectral  rho(A) spectral radius + lambda2(L) algebraic connectivity\n");
-        super::print_str(sink, "  gspectral / spectral radius / spectral / gspectrum  aliases for graph spectral\n");
-        super::print_str(sink, "  graph entropy  H=\u{2212}\u{03a3}p(d)ln(p(d)) Shannon entropy of degree distribution\n");
-        super::print_str(sink, "  gentropy / degree entropy  aliases for graph entropy\n");
+        super::analytics::print_help(sink);
         super::print_str(sink, "  uname              kernel version + capacity limits (like uname -a + sysctl kern.*)\n");
         super::print_str(sink, "  ver / version      alias for uname\n");
         super::print_str(sink, "  watch              live proc table in VECTOR DECK panel (like watch -n1 proc)\n");
@@ -1131,519 +1034,6 @@ fn dispatch_text_command(
         }
     } else if cmd == "graph cycles" || cmd == "cycles" || cmd == "graph cyclic" || cmd == "cyclic" {
         super::dispatch_graph_cycles(sink);
-    } else if cmd == "graph toposort" || cmd == "toposort" || cmd == "topo sort" || cmd == "graph tsort" || cmd == "tsort" {
-        super::dispatch_graph_toposort(sink);
-    } else if cmd == "graph scc" || cmd == "scc" || cmd == "graph components" || cmd == "components" {
-        super::dispatch_graph_scc(sink);
-    } else if cmd == "graph condensation" || cmd == "condensation" || cmd == "condense" || cmd == "graph condense" {
-        super::dispatch_graph_condensation(sink);
-    } else if cmd == "graph bipartite" || cmd == "bipartite" || cmd == "graph bip" || cmd == "bip" {
-        super::dispatch_graph_bipartite(sink);
-    } else if cmd == "graph degree" || cmd == "degree" || cmd == "graph hub" || cmd == "hub" {
-        super::dispatch_graph_degree(sink);
-    } else if cmd == "graph centrality" || cmd == "centrality" || cmd == "graph central" || cmd == "central" || cmd == "betweenness" {
-        super::dispatch_graph_centrality(sink);
-    } else if cmd == "graph closeness" || cmd == "closeness" || cmd == "graph close" || cmd == "close centrality" || cmd == "cc" {
-        super::dispatch_graph_closeness(sink);
-    } else if cmd == "graph eccentricity" || cmd == "eccentricity" || cmd == "graph ecc" || cmd == "ecc" || cmd == "graph radius" || cmd == "radius" {
-        super::dispatch_graph_eccentricity(sink);
-    } else if cmd == "graph katz" || cmd == "katz" || cmd == "kz" || cmd == "graph influence" || cmd == "influence" {
-        super::dispatch_graph_katz(sink);
-    } else if cmd == "graph pagerank" || cmd == "pagerank" || cmd == "pr" || cmd == "graph rank" || cmd == "rank" {
-        super::dispatch_graph_pagerank(sink);
-    } else if cmd == "graph hits" || cmd == "hits" || cmd == "graph ha" || cmd == "ha" || cmd == "hub authority" {
-        super::dispatch_graph_hits(sink);
-    } else if cmd == "graph community" || cmd == "community" || cmd == "lpa" || cmd == "graph lpa" || cmd == "graph cluster" || cmd == "cluster" {
-        super::dispatch_graph_community(sink);
-    } else if cmd == "graph spanning" || cmd == "spanning" || cmd == "span" || cmd == "graph span" || cmd == "graph tree" || cmd == "gtree" {
-        super::dispatch_graph_spanning(sink);
-    } else if cmd == "graph color" || cmd == "color" || cmd == "gcolor" || cmd == "graph colour" || cmd == "colour" {
-        super::dispatch_graph_color(sink);
-    } else if cmd == "graph mst" || cmd == "mst" || cmd == "gmst" || cmd == "graph tree mst" || cmd == "min spanning" {
-        super::dispatch_graph_mst(sink);
-    } else if cmd == "graph sim" || cmd == "sim" || cmd == "gsim" || cmd == "graph walk" || cmd == "walk" {
-        super::dispatch_graph_sim(sink, 16);
-    } else if let Some(n_str) = cmd
-        .strip_prefix("graph sim ")
-        .or_else(|| cmd.strip_prefix("sim "))
-        .or_else(|| cmd.strip_prefix("gsim "))
-        .or_else(|| cmd.strip_prefix("graph walk "))
-        .or_else(|| cmd.strip_prefix("walk "))
-    {
-        let trimmed = n_str.trim();
-        if let Some(n_val) = super::parse_epoch_decimal(trimmed) {
-            let steps = (n_val as u32).min(256).max(1);
-            super::dispatch_graph_sim(sink, steps);
-        } else {
-            super::set_color(sink, 12, 0);
-            super::print_str(sink, " graph sim: expected a step count 1-256 (e.g. graph sim 32)\n");
-            super::set_color(sink, 7, 0);
-        }
-    } else if cmd == "graph between" || cmd == "between" || cmd == "gbetween"
-        || cmd == "graph wbc" || cmd == "wbc" || cmd == "weighted betweenness"
-    {
-        super::dispatch_graph_between(sink);
-    } else if cmd == "graph attractor" || cmd == "attractor" || cmd == "gattractor"
-        || cmd == "graph attract" || cmd == "attract"
-    {
-        super::dispatch_graph_attractor(sink);
-    } else if cmd == "graph density" || cmd == "density" || cmd == "gdensity" {
-        super::dispatch_graph_density(sink);
-    } else if cmd == "graph clustering" || cmd == "clustering" || cmd == "gcluster" {
-        super::dispatch_graph_clustering(sink);
-    } else if cmd == "graph transitivity" || cmd == "transitivity" || cmd == "gtrans" {
-        super::dispatch_graph_transitivity(sink);
-    } else if cmd == "graph kcore" || cmd == "kcore" || cmd == "gkcore"
-        || cmd == "graph core" || cmd == "core decomp" || cmd == "coreness"
-    {
-        super::dispatch_graph_kcore(sink);
-    } else if cmd == "graph assortativity" || cmd == "assortativity" || cmd == "gassort" {
-        super::dispatch_graph_assortativity(sink);
-    } else if cmd == "graph reciprocity" || cmd == "reciprocity" || cmd == "grecip" {
-        super::dispatch_graph_reciprocity(sink);
-    } else if cmd == "graph modularity" || cmd == "modularity" || cmd == "gmodq" {
-        super::dispatch_graph_modularity(sink);
-    } else if cmd == "graph girth" || cmd == "ggirth" {
-        super::dispatch_graph_girth(sink);
-    } else if cmd == "graph wiener" || cmd == "gwiener" {
-        super::dispatch_graph_wiener(sink);
-    } else if cmd == "graph harmonic" || cmd == "gharm" {
-        super::dispatch_graph_harmonic(sink);
-    } else if cmd == "graph peripheral" || cmd == "gperiph" {
-        super::dispatch_graph_peripheral(sink);
-    } else if cmd == "graph center" || cmd == "gcenter" {
-        super::dispatch_graph_center(sink);
-    } else if cmd == "graph efficiency" || cmd == "graph eff" || cmd == "geff" || cmd == "global efficiency" {
-        super::dispatch_graph_global_efficiency(sink);
-    } else if cmd == "graph avg clustering" || cmd == "gavgcc" {
-        super::dispatch_graph_avg_clustering(sink);
-    } else if cmd == "graph local efficiency" || cmd == "graph local eff" || cmd == "gleff" || cmd == "local efficiency" {
-        super::dispatch_graph_local_efficiency(sink);
-    } else if cmd == "graph small world" || cmd == "graph small-world" || cmd == "gsmallworld" || cmd == "small world" {
-        super::dispatch_graph_small_world(sink);
-    } else if cmd == "graph summary" || cmd == "gsummary" || cmd == "topology summary" || cmd == "topo summary" {
-        super::dispatch_graph_summary(sink);
-    } else if cmd == "graph scale free" || cmd == "graph scale-free" || cmd == "gscalefree" || cmd == "scale free" {
-        super::dispatch_graph_scale_free(sink);
-    } else if cmd == "graph power law" || cmd == "graph power-law" || cmd == "gpowerlaw" || cmd == "power law" || cmd == "gpl" {
-        super::dispatch_graph_power_law(sink);
-    } else if cmd == "graph diameter" || cmd == "gdiameter" {
-        super::dispatch_graph_diameter(sink);
-    } else if cmd == "graph snapshot" || cmd == "gsnapshot" {
-        super::dispatch_graph_snapshot(sink);
-    } else if cmd == "graph compare" || cmd == "gcompare" {
-        super::dispatch_graph_compare(sink);
-    } else if cmd == "graph articulation" || cmd == "garticulate" || cmd == "cut vertices" || cmd == "gcutv" {
-        super::dispatch_graph_articulation(sink);
-    } else if cmd == "graph bridges" || cmd == "gbridges" || cmd == "cut edges" || cmd == "gcute" {
-        super::dispatch_graph_bridges(sink);
-    } else if cmd == "graph eulerian" || cmd == "geulerian" || cmd == "eulerian" || cmd == "euler" {
-        super::dispatch_graph_eulerian(sink);
-    } else if cmd == "graph dag longest" || cmd == "gdaglongest" || cmd == "critical path" || cmd == "graph critical" || cmd == "gcritical" {
-        super::dispatch_graph_dag_longest(sink);
-    } else if cmd == "graph dag layers" || cmd == "gdaglayers" || cmd == "glayers" || cmd == "dag layers" {
-        super::dispatch_graph_dag_layers(sink);
-    } else if cmd == "graph feedback arc" || cmd == "gfas" || cmd == "feedback arc" || cmd == "gcycledges" {
-        super::dispatch_graph_feedback_arc(sink);
-    } else if cmd == "graph bipartite match" || cmd == "gbimatch" || cmd == "bipartite match" {
-        super::dispatch_graph_bipartite_match(sink);
-    } else if cmd == "graph 2ecc" || cmd == "g2ecc" || cmd == "2ecc" || cmd == "edge connected components" {
-        super::dispatch_graph_2ecc(sink);
-    } else if cmd == "graph truss" || cmd == "gtruss" || cmd == "truss" || cmd == "k-truss" || cmd == "ktruss" {
-        super::dispatch_graph_truss(sink);
-    } else if cmd == "graph clique" || cmd == "gclique" || cmd == "clique" || cmd == "max clique" || cmd == "maxclique" {
-        super::dispatch_graph_clique(sink);
-    } else if cmd == "graph independent set" || cmd == "graph indep" || cmd == "gindep" || cmd == "independent set" || cmd == "indep" {
-        super::dispatch_graph_independent_set(sink);
-    } else if cmd == "graph vertex cover" || cmd == "gvc" || cmd == "vertex cover" || cmd == "gvertexcover" || cmd == "min vertex cover" || cmd == "gmincover" {
-        super::dispatch_graph_vertex_cover(sink);
-    } else if cmd == "graph domset" || cmd == "gdomset" || cmd == "dominating set" || cmd == "graph dominating set" || cmd == "gdominate" || cmd == "min domset" {
-        super::dispatch_graph_dominating_set(sink);
-    } else if cmd == "graph mpc" || cmd == "gmpc" || cmd == "min path cover" || cmd == "graph min path cover" || cmd == "path cover" || cmd == "gdagcover" || cmd == "graph path cover" {
-        super::dispatch_graph_min_path_cover(sink);
-    } else if cmd == "graph fvs" || cmd == "gfvs" || cmd == "feedback vertex set" || cmd == "graph fvset" || cmd == "gfvset" || cmd == "graph feedback vertex" {
-        super::dispatch_graph_fvs(sink);
-    } else if cmd == "graph min cut" || cmd == "gmincut" || cmd == "min cut" || cmd == "edge connectivity" || cmd == "gedge connectivity" || cmd == "graph cut" || cmd == "gcut" {
-        super::dispatch_graph_min_cut(sink);
-    } else if cmd == "graph hamiltonian" || cmd == "gham" || cmd == "hamiltonian" || cmd == "graph ham" || cmd == "ghamiltonian" || cmd == "ham circuit" || cmd == "hamiltonian path" {
-        super::dispatch_graph_hamiltonian(sink);
-    } else if cmd == "graph chordal" || cmd == "gchordal" || cmd == "chordal" || cmd == "graph chord" || cmd == "gchord" {
-        super::dispatch_graph_chordal(sink);
-    } else if cmd == "graph bcc" || cmd == "gbcc" || cmd == "biconnected" || cmd == "gbiconn" || cmd == "graph biconnected" || cmd == "bcc" {
-        super::dispatch_graph_bcc(sink);
-    } else if cmd == "graph ebc" || cmd == "gebc" || cmd == "edge between" || cmd == "edge betweenness" || cmd == "ebc" {
-        super::dispatch_graph_betweenness_edge(sink);
-    } else if cmd == "graph kappa" || cmd == "gkappa" || cmd == "vertex connectivity" || cmd == "vertex conn" || cmd == "gvertconn" || cmd == "graph vertex conn" || cmd == "graph vconn" {
-        super::dispatch_graph_vertex_connectivity(sink);
-    } else if cmd == "graph edge color" || cmd == "gedgecolor" || cmd == "edge color" || cmd == "gec" || cmd == "graph ecolor" || cmd == "gecolor" {
-        super::dispatch_graph_edge_color(sink);
-    } else if cmd == "graph spectral" || cmd == "gspectral" || cmd == "spectral radius" || cmd == "spectral" || cmd == "gspectrum" || cmd == "graph spectrum" {
-        super::dispatch_graph_spectral(sink);
-    } else if cmd == "graph entropy" || cmd == "gentropy" || cmd == "degree entropy" || cmd == "graph deg entropy" {
-        super::dispatch_graph_entropy(sink);
-    } else if cmd == "graph zagreb" || cmd == "gzagreb" || cmd == "zagreb" || cmd == "zagreb index" || cmd == "graph topo index" || cmd == "randic" || cmd == "graph randic" {
-        super::dispatch_graph_zagreb(sink);
-    } else if cmd == "graph topo" || cmd == "gtopo" || cmd == "sum connectivity" || cmd == "gsc" || cmd == "geometric arithmetic" || cmd == "gga" || cmd == "augmented zagreb" || cmd == "gazi" || cmd == "sci ga azi" {
-        super::dispatch_graph_topo_indices(sink);
-    } else if cmd == "graph topo2" || cmd == "gtopo2" || cmd == "harmonic index" || cmd == "gh index" || cmd == "atom bond connectivity" || cmd == "gabc" || cmd == "forgotten index" || cmd == "gforgotten" || cmd == "ghabcf" {
-        super::dispatch_graph_topo_indices2(sink);
-    } else if cmd == "graph topo3" || cmd == "gtopo3" || cmd == "symmetric division deg" || cmd == "gsdd" || cmd == "inverse sum indeg" || cmd == "gisi" || cmd == "nirmala index" || cmd == "gnirmala" || cmd == "gsddisini" {
-        super::dispatch_graph_topo_indices3(sink);
-    } else if cmd == "graph topo4" || cmd == "gtopo4" || cmd == "sombor index" || cmd == "gsombor" || cmd == "reduced zagreb" || cmd == "grm2" || cmd == "sigma index" || cmd == "gsigma" || cmd == "gsomborrm2sigma" {
-        super::dispatch_graph_topo_indices4(sink);
-    } else if cmd == "graph topo5" || cmd == "gtopo5" || cmd == "hyper zagreb" || cmd == "ghm1" || cmd == "hm2 index" || cmd == "ghm2" || cmd == "arithmetic geometric" || cmd == "gag" || cmd == "ghm1hm2ag" {
-        super::dispatch_graph_topo_indices5(sink);
-    } else if cmd == "graph topo6" || cmd == "gtopo6" || cmd == "reformulated zagreb" || cmd == "gem1" || cmd == "atom bond sum" || cmd == "gabs" || cmd == "reduced reciprocal randic" || cmd == "grrr" || cmd == "gem1absrrr" {
-        super::dispatch_graph_topo_indices6(sink);
-    } else if cmd == "graph topo7" || cmd == "gtopo7" || cmd == "wiener index" || cmd == "gwiener" || cmd == "harary index" || cmd == "gharary" || cmd == "hyper wiener" || cmd == "ghyperw" || cmd == "gwienerhw" {
-        super::dispatch_graph_topo_indices7(sink);
-    } else if cmd == "graph topo8" || cmd == "gtopo8" || cmd == "eccentric connectivity" || cmd == "geci" || cmd == "graph eci" || cmd == "graph diameter" || cmd == "gdiameter" || cmd == "graph radius" || cmd == "gradius" || cmd == "gecidrc" {
-        super::dispatch_graph_topo_indices8(sink);
-    } else if cmd == "graph topo9" || cmd == "gtopo9" || cmd == "schultz mti" || cmd == "gws" || cmd == "gutman index" || cmd == "gwg" || cmd == "connective eccentric" || cmd == "gcxe" || cmd == "gwsgwgcxe" {
-        super::dispatch_graph_topo_indices9(sink);
-    } else if cmd == "graph topo10" || cmd == "gtopo10" || cmd == "szeged index" || cmd == "gszeged" || cmd == "revised szeged" || cmd == "grszg" || cmd == "mostar index" || cmd == "gmostar" || cmd == "gszgrsmo" {
-        super::dispatch_graph_topo_indices10(sink);
-    } else if cmd == "graph topo11" || cmd == "gtopo11" || cmd == "balaban j" || cmd == "gbalaban" || cmd == "transmission irregularity" || cmd == "gti" || cmd == "vertex pi" || cmd == "gpiv" || cmd == "gjtipiv" {
-        super::dispatch_graph_topo_indices11(sink);
-    } else if cmd == "graph topo12" || cmd == "gtopo12" || cmd == "zagreb eccentricity" || cmd == "gzagreecc" || cmd == "m1 eccentricity" || cmd == "gm1e" || cmd == "m2 eccentricity" || cmd == "gm2e" || cmd == "m3 eccentricity" || cmd == "gm3e" || cmd == "gm1em2em3e" {
-        super::dispatch_graph_topo_indices12(sink);
-    } else if cmd == "graph topo13" || cmd == "gtopo13" || cmd == "transmission zagreb" || cmd == "gtm1tm2" || cmd == "tm1 index" || cmd == "gtm1" || cmd == "tm2 index" || cmd == "gtm2" || cmd == "geometric arithmetic transmission" || cmd == "ggat" || cmd == "gtm1tm2gat" {
-        super::dispatch_graph_topo_indices13(sink);
-    } else if cmd == "graph topo14" || cmd == "gtopo14" || cmd == "total eccentricity" || cmd == "gte" || cmd == "eccentric distance sum" || cmd == "geds" || cmd == "geometric arithmetic eccentricity" || cmd == "ggea" || cmd == "gteedsge" || cmd == "gteedsegea" {
-        super::dispatch_graph_topo_indices14(sink);
-    } else if cmd == "graph topo15" || cmd == "gtopo15" || cmd == "leap zagreb" || cmd == "gleapzagreb" || cmd == "lm1 index" || cmd == "glm1" || cmd == "lm2 index" || cmd == "glm2" || cmd == "lm3 index" || cmd == "glm3" || cmd == "glm1lm2lm3" {
-        super::dispatch_graph_topo_indices15(sink);
-    } else if cmd == "graph topo16" || cmd == "gtopo16" || cmd == "product connectivity" || cmd == "gpc" || cmd == "reciprocal randic" || cmd == "grr" || cmd == "lanzhou index" || cmd == "glz" || cmd == "gpcrrlz" {
-        super::dispatch_graph_topo_indices16(sink);
-    } else if cmd == "graph topo17" || cmd == "gtopo17" || cmd == "zagreb coindex" || cmd == "gcoindex" || cmd == "complement zagreb" || cmd == "gcozagreb" || cmd == "forgotten coindex" || cmd == "gfbar" || cmd == "gm1barm2barfbar" {
-        super::dispatch_graph_topo_indices17(sink);
-    } else if cmd == "graph topo18" || cmd == "gtopo18" || cmd == "neighborhood zagreb" || cmd == "gnm1nm2" || cmd == "nm1 index" || cmd == "gnm1" || cmd == "nm2 index" || cmd == "gnm2" || cmd == "neighborhood ga" || cmd == "gga2" || cmd == "gnm1nm2ga2" {
-        super::dispatch_graph_topo_indices18(sink);
-    } else if cmd == "graph topo19" || cmd == "gtopo19" || cmd == "reverse wiener" || cmd == "grw" || cmd == "reciprocal complementary wiener" || cmd == "grcw" || cmd == "terminal wiener" || cmd == "gtw" || cmd == "grwrcwtw" {
-        super::dispatch_graph_topo_indices19(sink);
-    } else if cmd == "graph topo20" || cmd == "gtopo20" || cmd == "modified sombor" || cmd == "gsostar" || cmd == "reciprocal sombor" || cmd == "grso" || cmd == "reduced sombor" || cmd == "grsom" || cmd == "gsostarsombrsom" {
-        super::dispatch_graph_topo_indices20(sink);
-    } else if cmd == "graph topo21" || cmd == "gtopo21" || cmd == "abc4 index" || cmd == "gabc4" || cmd == "neighborhood harmonic" || cmd == "gnh" || cmd == "neighborhood sombor" || cmd == "gnso" || cmd == "gabc4nhnso" {
-        super::dispatch_graph_topo_indices21(sink);
-    } else if cmd == "graph topo22" || cmd == "gtopo22" || cmd == "neighborhood randic" || cmd == "gnr" || cmd == "neighborhood forgotten" || cmd == "gnf" || cmd == "neighborhood sumconn" || cmd == "gnsc" || cmd == "gnrnfnsc" {
-        super::dispatch_graph_topo_indices22(sink);
-    } else if cmd == "graph topo23" || cmd == "gtopo23" || cmd == "neighborhood hm1" || cmd == "gnhm1" || cmd == "neighborhood sdd" || cmd == "gnsdd" || cmd == "neighborhood m3" || cmd == "gnm3" || cmd == "gnhm1nsddnm3" {
-        super::dispatch_graph_topo_indices23(sink);
-    } else if cmd == "graph topo24" || cmd == "gtopo24" || cmd == "neighborhood isi" || cmd == "gnisi" || cmd == "neighborhood azi" || cmd == "gnazi" || cmd == "neighborhood em1" || cmd == "gnem1" || cmd == "gnisinazinemm1" {
-        super::dispatch_graph_topo_indices24(sink);
-    } else if cmd == "graph topo25" || cmd == "gtopo25" || cmd == "neighborhood hm2" || cmd == "gnhm2" || cmd == "neighborhood ag" || cmd == "gnag" || cmd == "neighborhood abs" || cmd == "gnabs" || cmd == "gnhm2nagnabs" {
-        super::dispatch_graph_topo_indices25(sink);
-    } else if cmd == "graph topo26" || cmd == "gtopo26" || cmd == "neighborhood product conn" || cmd == "gnpc" || cmd == "neighborhood reduced zagreb2" || cmd == "gnrm2" || cmd == "neighborhood reciprocal sombor" || cmd == "gnrso" || cmd == "gnpcnrm2nrso" {
-        super::dispatch_graph_topo_indices26(sink);
-    } else if cmd == "graph topo27" || cmd == "gtopo27" || cmd == "neighborhood reciprocal randic" || cmd == "gnrr" || cmd == "neighborhood modified sombor" || cmd == "gnsos" || cmd == "neighborhood reduced sombor" || cmd == "gnrso2" || cmd == "gnrrnsosnrso" {
-        super::dispatch_graph_topo_indices27(sink);
-    } else if cmd == "graph topo28" || cmd == "gtopo28" || cmd == "neighborhood nirmala" || cmd == "gnni" || cmd == "neighborhood modified nirmala" || cmd == "gnnmi" || cmd == "gnsm1" || cmd == "gnnigsm1" || cmd == "gnninnminsm1" {
-        super::dispatch_graph_topo_indices28(sink);
-    } else if cmd == "graph topo29" || cmd == "gtopo29" || cmd == "neighborhood zero randic" || cmd == "gnz0" || cmd == "neighborhood em2" || cmd == "gnem2" || cmd == "neighborhood sqrt vertex" || cmd == "gnse" || cmd == "gnz0nem2nse" {
-        super::dispatch_graph_topo_indices29(sink);
-    } else if cmd == "graph topo30" || cmd == "gtopo30" || cmd == "neighborhood quartic" || cmd == "gnvq" || cmd == "neighborhood randic32" || cmd == "gnrgs" || cmd == "neighborhood cubic sum" || cmd == "gnhcs" || cmd == "gnvqnrgsnhcs" {
-        super::dispatch_graph_topo_indices30(sink);
-    } else if cmd == "graph topo31" || cmd == "gtopo31" || cmd == "neighborhood sigma" || cmd == "gnsig" || cmd == "neighborhood quartic edge" || cmd == "gnhqs" || cmd == "neighborhood penta" || cmd == "gnps" || cmd == "gnsignhqsnps" {
-        super::dispatch_graph_topo_indices31(sink);
-    } else if cmd == "graph topo32" || cmd == "gtopo32" || cmd == "neighborhood hextic" || cmd == "gnsh" || cmd == "neighborhood quintic edge" || cmd == "gnhps" || cmd == "neighborhood weighted sombor" || cmd == "gnwso" || cmd == "gnshnhpsnwso" {
-        super::dispatch_graph_topo_indices32(sink);
-    } else if cmd == "graph topo33" || cmd == "gtopo33" || cmd == "neighborhood heptic" || cmd == "gnshp" || cmd == "neighborhood sextic edge" || cmd == "gnhse" || cmd == "neighborhood cubic sombor" || cmd == "gncso" || cmd == "gnshpnhsencso" {
-        super::dispatch_graph_topo_indices33(sink);
-    } else if cmd == "graph topo34" || cmd == "gtopo34" || cmd == "neighborhood octic" || cmd == "gnoc" || cmd == "neighborhood septic edge" || cmd == "gnhhs" || cmd == "neighborhood fourth sombor" || cmd == "gnfso" || cmd == "gnocnhhsnfso" {
-        super::dispatch_graph_topo_indices34(sink);
-    } else if cmd == "graph topo35" || cmd == "gtopo35" || cmd == "neighborhood nonic" || cmd == "gnnc" || cmd == "neighborhood octic edge" || cmd == "gnhoc" || cmd == "neighborhood hextic sombor" || cmd == "gnhso" || cmd == "gnncnhocnhso" {
-        super::dispatch_graph_topo_indices35(sink);
-    } else if cmd == "graph topo36" || cmd == "gtopo36" || cmd == "neighborhood decic" || cmd == "gndc" || cmd == "neighborhood nonic edge" || cmd == "gnhnc" || cmd == "neighborhood octic sombor" || cmd == "gnoso" || cmd == "gndcnhncnoso" {
-        super::dispatch_graph_topo_indices36(sink);
-    } else if cmd == "graph topo37" || cmd == "gtopo37" || cmd == "neighborhood undecic" || cmd == "gnuc" || cmd == "neighborhood decic edge" || cmd == "gnhdc" || cmd == "neighborhood tenth sombor" || cmd == "gntso" || cmd == "gnucnhdcntso" {
-        super::dispatch_graph_topo_indices37(sink);
-    } else if cmd == "graph topo38" || cmd == "gtopo38" || cmd == "neighborhood dodecic" || cmd == "gndoc" || cmd == "neighborhood undecic edge" || cmd == "gnhuc" || cmd == "neighborhood duodecic sombor" || cmd == "gndso" || cmd == "gndocnhucndso" {
-        super::dispatch_graph_topo_indices38(sink);
-    } else if cmd == "graph topo39" || cmd == "gtopo39" || cmd == "neighborhood tridecic" || cmd == "gntc" || cmd == "neighborhood dodecic edge" || cmd == "gnhdoc" || cmd == "neighborhood tetradecic sombor" || cmd == "gneso" || cmd == "gntcnhdocneso" {
-        super::dispatch_graph_topo_indices39(sink);
-    } else if cmd == "graph topo40" || cmd == "gtopo40" || cmd == "neighborhood tetradecic" || cmd == "gnqtc" || cmd == "neighborhood tridecic edge" || cmd == "gnhtc" || cmd == "neighborhood hexadecic sombor" || cmd == "gngso" || cmd == "gnqtcnhtcngso" {
-        super::dispatch_graph_topo_indices40(sink);
-    } else if cmd == "graph topo41" || cmd == "gtopo41" || cmd == "neighborhood pentadecic" || cmd == "gnptc" || cmd == "neighborhood tetradecic edge" || cmd == "gnhqtc" || cmd == "neighborhood octadecic sombor" || cmd == "gnioso" || cmd == "gnptcnhqtcnioso" {
-        super::dispatch_graph_topo_indices41(sink);
-    } else if cmd == "graph topo42" || cmd == "gtopo42" || cmd == "neighborhood hexadecic" || cmd == "gnstc" || cmd == "neighborhood pentadecic edge" || cmd == "gnhptc" || cmd == "neighborhood eicosic sombor" || cmd == "gnjso" || cmd == "gnstcnhptcnjso" {
-        super::dispatch_graph_topo_indices42(sink);
-    } else if cmd == "graph topo43" || cmd == "gtopo43" || cmd == "neighborhood heptadecic" || cmd == "gnheptc" || cmd == "neighborhood hexadecic edge" || cmd == "gnhstc" || cmd == "neighborhood docosic sombor" || cmd == "gnkso" || cmd == "gnheptcnhstcnkso" {
-        super::dispatch_graph_topo_indices43(sink);
-    } else if cmd == "graph topo44" || cmd == "gtopo44" || cmd == "neighborhood octadecic" || cmd == "gnoctc" || cmd == "neighborhood heptadecic edge" || cmd == "gnhoctc" || cmd == "neighborhood tetracosic sombor" || cmd == "gnlso" || cmd == "gnocthoctclso" {
-        super::dispatch_graph_topo_indices44(sink);
-    } else if cmd == "graph topo45" || cmd == "gtopo45" || cmd == "neighborhood nonadecic" || cmd == "gnnontc" || cmd == "neighborhood octadecic edge" || cmd == "gnhnontc" || cmd == "neighborhood hexacosic sombor" || cmd == "gnmso" || cmd == "gnnontcnhnontcnmso" {
-        super::dispatch_graph_topo_indices45(sink);
-    } else if cmd == "graph topo46" || cmd == "gtopo46" || cmd == "neighborhood eicosic" || cmd == "gneictc" || cmd == "neighborhood nonadecic edge" || cmd == "gnheictc" || cmd == "neighborhood octacosic sombor" || cmd == "gnnso" || cmd == "gneictcnheictcnnso" {
-        super::dispatch_graph_topo_indices46(sink);
-    } else if cmd == "graph topo47" || cmd == "gtopo47" || cmd == "neighborhood heneicosic" || cmd == "gnhentc" || cmd == "neighborhood eicosic edge" || cmd == "gnhhentc" || cmd == "neighborhood triacontyl sombor" || cmd == "gnpso" || cmd == "gnhentcnhhentcnpso" {
-        super::dispatch_graph_topo_indices47(sink);
-    } else if cmd == "graph topo65" || cmd == "gtopo65" || cmd == "neighborhood nonatriacontic" || cmd == "gnnnonatriactc" || cmd == "neighborhood octatriacontic edge" || cmd == "gnnhnonatriactc" || cmd == "neighborhood hexahexacontyl sombor" || cmd == "gnnahso" || cmd == "gnnnonatriactcnhnonatriactcnahso" {
-        super::dispatch_graph_topo_indices65(sink);
-    } else if cmd == "graph topo66" || cmd == "gtopo66" || cmd == "neighborhood tetracontic" || cmd == "gntetraactc" || cmd == "neighborhood nonatriacontic edge" || cmd == "gnhtetraactc" || cmd == "neighborhood octahexacontyl sombor" || cmd == "gnnaiso" || cmd == "gntetraactcnhtetraactcnaiso" {
-        super::dispatch_graph_topo_indices66(sink);
-    } else if cmd == "graph topo67" || cmd == "gtopo67" || cmd == "neighborhood hentetracontic" || cmd == "gnhentetraactc" || cmd == "neighborhood tetracontic edge" || cmd == "gnhhentetraactc" || cmd == "neighborhood tetracontyl sombor" || cmd == "gnnajso" || cmd == "gnhentetraactcnhhentetraactcnajso" {
-        super::dispatch_graph_topo_indices67(sink);
-    } else if cmd == "graph topo68" || cmd == "gtopo68" || cmd == "neighborhood dotetracontic" || cmd == "gndotetraactc" || cmd == "neighborhood hentetracontic edge" || cmd == "gnhdotetraactc" || cmd == "neighborhood dotetracontyl sombor" || cmd == "gnnakso" || cmd == "gndotetraactcnhdotetraactcnakso" {
-        super::dispatch_graph_topo_indices68(sink);
-    } else if cmd == "graph topo69" || cmd == "gtopo69" || cmd == "neighborhood tritetracontic" || cmd == "gntritetraactc" || cmd == "neighborhood dotetracontic edge" || cmd == "gnhtritetraactc" || cmd == "neighborhood tritetracontyl sombor" || cmd == "gnnalso" || cmd == "gntritetraactcnhtritetraactcnalso" {
-        super::dispatch_graph_topo_indices69(sink);
-    } else if cmd == "graph topo70" || cmd == "gtopo70" || cmd == "neighborhood tetratetracontic" || cmd == "gntetratetraactc" || cmd == "neighborhood tritetracontic edge" || cmd == "gnhtetratetraactc" || cmd == "neighborhood tetratetracontyl sombor" || cmd == "gnnamso" || cmd == "gntetratetraactcnhtetratetraactcnamso" {
-        super::dispatch_graph_topo_indices70(sink);
-    } else if cmd == "graph topo71" || cmd == "gtopo71" || cmd == "neighborhood pentatetracontic" || cmd == "gnpentetraactc" || cmd == "neighborhood tetratetracontic edge" || cmd == "gnhpentetraactc" || cmd == "neighborhood pentatetracontyl sombor" || cmd == "gnnanso" || cmd == "gnpentetraactcnhpentetraactcnanso" {
-        super::dispatch_graph_topo_indices71(sink);
-    } else if cmd == "graph topo117" || cmd == "gtopo117" || cmd == "neighborhood ennamonocontic" || cmd == "gnennamonoactc" || cmd == "neighborhood ennamonocontic edge" || cmd == "gnnhennamonoactc" || cmd == "neighborhood dohectyl sombor hh" || cmd == "gnnbhhso" || cmd == "gnennamonoactcnhennamonoactcnbhhso" {
-        super::dispatch_graph_topo_indices117(sink);
-    } else if cmd == "graph topo116" || cmd == "gtopo116" || cmd == "neighborhood ennacontic" || cmd == "gnennaactc" || cmd == "neighborhood ennacontic edge" || cmd == "gnnhennaactc" || cmd == "neighborhood dohectyl sombor gg" || cmd == "gnnbggso" || cmd == "gnennaactcnhennaactcnbggso" {
-        super::dispatch_graph_topo_indices116(sink);
-    } else if cmd == "graph topo115" || cmd == "gtopo115" || cmd == "neighborhood octaennacontic" || cmd == "gnnoctaennactc" || cmd == "neighborhood octaennacontic edge" || cmd == "gnnhoctaennactc" || cmd == "neighborhood dohectyl sombor ff" || cmd == "gnnbffso" || cmd == "gnnoctaennactcnhoctaennactcnbffso" {
-        super::dispatch_graph_topo_indices115(sink);
-    } else if cmd == "graph topo114" || cmd == "gtopo114" || cmd == "neighborhood octaoctocontic" || cmd == "gnnoctaoctactc" || cmd == "neighborhood octaoctocontic edge" || cmd == "gnnhoctaoctactc" || cmd == "neighborhood dohectyl sombor ee" || cmd == "gnnbeeso" || cmd == "gnnoctaoctactcnhoctaoctactcnbeeso" {
-        super::dispatch_graph_topo_indices114(sink);
-    } else if cmd == "graph topo113" || cmd == "gtopo113" || cmd == "neighborhood octaheptic" || cmd == "gnnoctaheptactc" || cmd == "neighborhood octaheptic edge" || cmd == "gnnhoctaheptactc" || cmd == "neighborhood dohectyl sombor dd" || cmd == "gnnbddso" || cmd == "gnnoctaheptactcnhoctaheptactcnbddso" {
-        super::dispatch_graph_topo_indices113(sink);
-    } else if cmd == "graph topo112" || cmd == "gtopo112" || cmd == "neighborhood octahexic" || cmd == "gnnoctahexactc" || cmd == "neighborhood octahexic edge" || cmd == "gnnhoctahexactc" || cmd == "neighborhood dohectyl sombor cc" || cmd == "gnnbccso" || cmd == "gnnoctahexactcnhoctahexactcnbccso" {
-        super::dispatch_graph_topo_indices112(sink);
-    } else if cmd == "graph topo111" || cmd == "gtopo111" || cmd == "neighborhood octapentic" || cmd == "gnnoctapentactc" || cmd == "neighborhood octapentic edge" || cmd == "gnnhoctapentactc" || cmd == "neighborhood dohectyl sombor bb" || cmd == "gnnbbso" || cmd == "gnnoctapentactcnhoctapentactcnbbso" {
-        super::dispatch_graph_topo_indices111(sink);
-    } else if cmd == "graph topo110" || cmd == "gtopo110" || cmd == "neighborhood octatetracontic" || cmd == "gnnoctatetraactc" || cmd == "neighborhood octatetracontic edge" || cmd == "gnnhoctatetraactc" || cmd == "neighborhood dohectyl sombor baa" || cmd == "gnnbaaso" || cmd == "gnnoctatetraactcnhoctatetraactcnbaaso" {
-        super::dispatch_graph_topo_indices110(sink);
-    } else if cmd == "graph topo109" || cmd == "gtopo109" || cmd == "neighborhood octatricontic" || cmd == "gnnoctatriactc" || cmd == "neighborhood octatricontic edge" || cmd == "gnnhoctatriactc" || cmd == "neighborhood dohectyl sombor bz" || cmd == "gnnbzso" || cmd == "gnnoctatriactcnhoctatriactcnbzso" {
-        super::dispatch_graph_topo_indices109(sink);
-    } else if cmd == "graph topo108" || cmd == "gtopo108" || cmd == "neighborhood octadicontic" || cmd == "gnoctadiactc" || cmd == "neighborhood octadicontic edge" || cmd == "gnnhoctadiactc" || cmd == "neighborhood dohectyl sombor by" || cmd == "gnnbyso" || cmd == "gnoctadiactcnhoctadiactcnbyso" {
-        super::dispatch_graph_topo_indices108(sink);
-    } else if cmd == "graph topo107" || cmd == "gtopo107" || cmd == "neighborhood octamonocontic" || cmd == "gnoctamonoactc" || cmd == "neighborhood octamonocontic edge" || cmd == "gnnhoctamonoactc" || cmd == "neighborhood dohectyl sombor bx" || cmd == "gnnbxso" || cmd == "gnoctamonoactcnhoctamonoactcnbxso" {
-        super::dispatch_graph_topo_indices107(sink);
-    } else if cmd == "graph topo106" || cmd == "gtopo106" || cmd == "neighborhood octacontic" || cmd == "gnoctaactc" || cmd == "neighborhood octacontic edge" || cmd == "gnnhoctaactc" || cmd == "neighborhood dohectyl sombor bw" || cmd == "gnnbwso" || cmd == "gnoctaactcnhoctaactcnbwso" {
-        super::dispatch_graph_topo_indices106(sink);
-    } else if cmd == "graph topo105" || cmd == "gtopo105" || cmd == "neighborhood heptaennacontic" || cmd == "gnheptaennactc" || cmd == "neighborhood heptaennacontic edge" || cmd == "gnnhheptaennactc" || cmd == "neighborhood dohectyl sombor bv" || cmd == "gnnbvso" || cmd == "gnheptaennactcnhheptaennactcnbvso" {
-        super::dispatch_graph_topo_indices105(sink);
-    } else if cmd == "graph topo104" || cmd == "gtopo104" || cmd == "neighborhood heptaoctacontic" || cmd == "gnheptaoctaactc" || cmd == "neighborhood heptaoctacontic edge" || cmd == "gnnhheptaoctaactc" || cmd == "neighborhood dohectyl sombor bu" || cmd == "gnnbuso" || cmd == "gnheptaoctaactcnhheptaoctaactcnbuso" {
-        super::dispatch_graph_topo_indices104(sink);
-    } else if cmd == "graph topo103" || cmd == "gtopo103" || cmd == "neighborhood heptaheptacontic" || cmd == "gnheptaheptaactc" || cmd == "neighborhood heptaheptacontic edge" || cmd == "gnnhheptaheptaactc" || cmd == "neighborhood dohectyl sombor bt" || cmd == "gnnbtso" || cmd == "gnheptaheptaactcnhheptaheptaactcnbtso" {
-        super::dispatch_graph_topo_indices103(sink);
-    } else if cmd == "graph topo102" || cmd == "gtopo102" || cmd == "neighborhood heptahexacontic" || cmd == "gnheptahexaactc" || cmd == "neighborhood heptahexacontic edge" || cmd == "gnnhheptahexaactc" || cmd == "neighborhood dohectyl sombor bs" || cmd == "gnnbsso" || cmd == "gnheptahexaactcnhheptahexaactcnbsso" {
-        super::dispatch_graph_topo_indices102(sink);
-    } else if cmd == "graph topo101" || cmd == "gtopo101" || cmd == "neighborhood heptapentacontic" || cmd == "gnheptapentactc" || cmd == "neighborhood heptapentacontic edge" || cmd == "gnnhheptapentactc" || cmd == "neighborhood dohectyl sombor br" || cmd == "gnnbrso" || cmd == "gnheptapentactcnhheptapentactcnbrso" {
-        super::dispatch_graph_topo_indices101(sink);
-    } else if cmd == "graph topo100" || cmd == "gtopo100" || cmd == "neighborhood heptatetracontic" || cmd == "gnheptatetraactc" || cmd == "neighborhood heptatetracontic edge" || cmd == "gnnhheptatetraactc" || cmd == "neighborhood dohectyl sombor bq" || cmd == "gnnbqso" || cmd == "gnheptatetraactcnhheptatetraactcnbqso" {
-        super::dispatch_graph_topo_indices100(sink);
-    } else if cmd == "graph topo99" || cmd == "gtopo99" || cmd == "neighborhood heptatricontic" || cmd == "gnheptatriactc" || cmd == "neighborhood heptatricontic edge" || cmd == "gnnhheptatriactc" || cmd == "neighborhood dohectyl sombor bp" || cmd == "gnnbpso" || cmd == "gnheptatriactcnhheptatriactcnbpso" {
-        super::dispatch_graph_topo_indices99(sink);
-    } else if cmd == "graph topo98" || cmd == "gtopo98" || cmd == "neighborhood heptadicontic" || cmd == "gnheptadiactc" || cmd == "neighborhood heptadicontic edge" || cmd == "gnnhheptadiactc" || cmd == "neighborhood dohectyl sombor bo" || cmd == "gnnboso" || cmd == "gnheptadiactcnhheptadiactcnboso" {
-        super::dispatch_graph_topo_indices98(sink);
-    } else if cmd == "graph topo97" || cmd == "gtopo97" || cmd == "neighborhood heptaencontic" || cmd == "gnheptaenactc" || cmd == "neighborhood heptacontic edge" || cmd == "gnnhheptaenactc" || cmd == "neighborhood dohectyl sombor bn" || cmd == "gnnbnso" || cmd == "gnheptaenactcnhheptaenactcnbnso" {
-        super::dispatch_graph_topo_indices97(sink);
-    } else if cmd == "graph topo96" || cmd == "gtopo96" || cmd == "neighborhood heptacontic" || cmd == "gnheptaactc" || cmd == "neighborhood heptacontic edge" || cmd == "gnnhheptaactc" || cmd == "neighborhood dohectyl sombor bm" || cmd == "gnnbmso" || cmd == "gnheptaactcnhheptaactcnbmso" {
-        super::dispatch_graph_topo_indices96(sink);
-    } else if cmd == "graph topo95" || cmd == "gtopo95" || cmd == "neighborhood hexaennacontic" || cmd == "gnhexaennactc" || cmd == "neighborhood hexaoctactic edge" || cmd == "gnnhhexaennactc" || cmd == "neighborhood dohectyl sombor bl" || cmd == "gnnblso" || cmd == "gnhexaennactcnhhexaennactcnblso" {
-        super::dispatch_graph_topo_indices95(sink);
-    } else if cmd == "graph topo94" || cmd == "gtopo94" || cmd == "neighborhood hexaoctactic" || cmd == "gnhexaoctactc" || cmd == "neighborhood hexaheptactic edge" || cmd == "gnnhhexaoctactc" || cmd == "neighborhood dohectyl sombor bk" || cmd == "gnnbkso" || cmd == "gnhexaoctactcnhhexaoctactcnbkso" {
-        super::dispatch_graph_topo_indices94(sink);
-    } else if cmd == "graph topo93" || cmd == "gtopo93" || cmd == "neighborhood hexaheptactic" || cmd == "gnhexaheptactc" || cmd == "neighborhood hexahexactic edge" || cmd == "gnnhhexaheptactc" || cmd == "neighborhood dohectyl sombor bj" || cmd == "gnnbjso" || cmd == "gnhexaheptactcnhhexaheptactcnbjso" {
-        super::dispatch_graph_topo_indices93(sink);
-    } else if cmd == "graph topo92" || cmd == "gtopo92" || cmd == "neighborhood hexahexactic" || cmd == "gnhexahexaactc" || cmd == "neighborhood hexapentactic edge" || cmd == "gnnhhexahexaactc" || cmd == "neighborhood dohectyl sombor bi" || cmd == "gnnbisos" || cmd == "gnhexahexaactcnhhexahexaactcnbisos" {
-        super::dispatch_graph_topo_indices92(sink);
-    } else if cmd == "graph topo91" || cmd == "gtopo91" || cmd == "neighborhood hexapentactic" || cmd == "gnhexapentactc" || cmd == "neighborhood hexatetractic edge" || cmd == "gnnhhexapentactc" || cmd == "neighborhood dohectyl sombor bh" || cmd == "gnnbhso" || cmd == "gnhexapentactcnhhexapentactcnbhso" {
-        super::dispatch_graph_topo_indices91(sink);
-    } else if cmd == "graph topo90" || cmd == "gtopo90" || cmd == "neighborhood hexatetractic" || cmd == "gnhexatetraactc" || cmd == "neighborhood hexatricontic edge" || cmd == "gnnhhexatetraactc" || cmd == "neighborhood dohectyl sombor bg" || cmd == "gnnbgso" || cmd == "gnhexatetraactcnhhexatetraactcnbgso" {
-        super::dispatch_graph_topo_indices90(sink);
-    } else if cmd == "graph topo89" || cmd == "gtopo89" || cmd == "neighborhood hexatricontic" || cmd == "gnhexatriactc" || cmd == "neighborhood hexadycontic edge" || cmd == "gnnhhexatriactc" || cmd == "neighborhood dohectyl sombor bf" || cmd == "gnnbfso" || cmd == "gnhexatriactcnhhexatriactcnbfso" {
-        super::dispatch_graph_topo_indices89(sink);
-    } else if cmd == "graph topo88" || cmd == "gtopo88" || cmd == "neighborhood hexadycontic" || cmd == "gnhexadyactc" || cmd == "neighborhood hexaencontic edge" || cmd == "gnnhhexadyactc" || cmd == "neighborhood dohectyl sombor be" || cmd == "gnnbeso" || cmd == "gnhexadyactcnhhexadyactcnbeso" {
-        super::dispatch_graph_topo_indices88(sink);
-    } else if cmd == "graph topo87" || cmd == "gtopo87" || cmd == "neighborhood hexaencontic" || cmd == "gnhexaenactc" || cmd == "neighborhood hexacontic edge" || cmd == "gnnhhexaenactc" || cmd == "neighborhood dohectyl sombor bd" || cmd == "gnnbdso" || cmd == "gnhexaenactcnhhexaenactcnbdso" {
-        super::dispatch_graph_topo_indices87(sink);
-    } else if cmd == "graph topo86" || cmd == "gtopo86" || cmd == "neighborhood hexacontic" || cmd == "gnhexaactc" || cmd == "neighborhood nonapentacontic edge" || cmd == "gnnhhexaactc" || cmd == "neighborhood dohectyl sombor bc" || cmd == "gnnbcso" || cmd == "gnhexaactcnhhexaactcnbcso" {
-        super::dispatch_graph_topo_indices86(sink);
-    } else if cmd == "graph topo85" || cmd == "gtopo85" || cmd == "neighborhood nonapentacontic" || cmd == "gnnonapentaactc" || cmd == "neighborhood octapentacontic edge" || cmd == "gnnhnonapentaactc" || cmd == "neighborhood dohectyl sombor bb" || cmd == "gnnbbso" || cmd == "gnnonapentaactcnhnonapentaactcnbbso" {
-        super::dispatch_graph_topo_indices85(sink);
-    } else if cmd == "graph topo84" || cmd == "gtopo84" || cmd == "neighborhood octopentacontic" || cmd == "gnoctopentaactc" || cmd == "neighborhood heptapentacontic edge" || cmd == "gnnhoctopentaactc" || cmd == "neighborhood tetrahectyl sombor" || cmd == "gnnbaso" || cmd == "gnoctopentaactcnhoctopentaactcnbaso" {
-        super::dispatch_graph_topo_indices84(sink);
-    } else if cmd == "graph topo83" || cmd == "gtopo83" || cmd == "neighborhood heptapentacontic" || cmd == "gnheptpentaactc" || cmd == "neighborhood hexapentacontic edge" || cmd == "gnnhheptpentaactc" || cmd == "neighborhood dohectyl sombor" || cmd == "gnnazso" || cmd == "gnheptpentaactcnhheptpentaactcnazso" {
-        super::dispatch_graph_topo_indices83(sink);
-    } else if cmd == "graph topo82" || cmd == "gtopo82" || cmd == "neighborhood hexapentacontic" || cmd == "gnhexpentaactc" || cmd == "neighborhood pentapentacontic edge" || cmd == "gnnhhexpentaactc" || cmd == "neighborhood centyl sombor" || cmd == "gnnayso" || cmd == "gnhexpentaactcnhhexpentaactcnayso" {
-        super::dispatch_graph_topo_indices82(sink);
-    } else if cmd == "graph topo81" || cmd == "gtopo81" || cmd == "neighborhood pentapentacontic" || cmd == "gnpentapentaactc" || cmd == "neighborhood tetrapentacontic edge" || cmd == "gnhpentapentaactc" || cmd == "neighborhood octanonacontyl sombor" || cmd == "gnnaxso" || cmd == "gnpentapentaactcnhpentapentaactcnaxso" {
-        super::dispatch_graph_topo_indices81(sink);
-    } else if cmd == "graph topo80" || cmd == "gtopo80" || cmd == "neighborhood tetrapentacontic" || cmd == "gntetrapentaactc" || cmd == "neighborhood tripentacontic edge" || cmd == "gnhtetrapentaactc" || cmd == "neighborhood hexanonacontyl sombor" || cmd == "gnnawso" || cmd == "gntetrapentaactcnhtetrapentaactcnawso" {
-        super::dispatch_graph_topo_indices80(sink);
-    } else if cmd == "graph topo79" || cmd == "gtopo79" || cmd == "neighborhood tripentacontic" || cmd == "gntripentaactc" || cmd == "neighborhood dopentacontic edge" || cmd == "gnhtripentaactc" || cmd == "neighborhood tetranonacontyl sombor" || cmd == "gnnavso" || cmd == "gntripentaactcnhtripentaactcnavso" {
-        super::dispatch_graph_topo_indices79(sink);
-    } else if cmd == "graph topo78" || cmd == "gtopo78" || cmd == "neighborhood dopentacontic" || cmd == "gndopentaactc" || cmd == "neighborhood henpentacontic edge" || cmd == "gnnhdopentaactc" || cmd == "neighborhood dinonacontyl sombor" || cmd == "gnnauso" || cmd == "gndopentaactcnhdopentaactcnauso" {
-        super::dispatch_graph_topo_indices78(sink);
-    } else if cmd == "graph topo77" || cmd == "gtopo77" || cmd == "neighborhood henpentacontic" || cmd == "gnhenpentaactc" || cmd == "neighborhood pentacontic edge" || cmd == "gnnhhenpentaactc" || cmd == "neighborhood nonacontyl sombor" || cmd == "gnnatso" || cmd == "gnhenpentaactcnhhenpentaactcnatso" {
-        super::dispatch_graph_topo_indices77(sink);
-    } else if cmd == "graph topo76" || cmd == "gtopo76" || cmd == "neighborhood pentacontic" || cmd == "gnpentaactc" || cmd == "neighborhood nonapentacontic edge" || cmd == "gnhpentaactc" || cmd == "neighborhood octaocontyl sombor" || cmd == "gnnasso" || cmd == "gnpentaactcnhpentaactcnasso" {
-        super::dispatch_graph_topo_indices76(sink);
-    } else if cmd == "graph topo75" || cmd == "gtopo75" || cmd == "neighborhood nonatetracontic" || cmd == "gnnnonatetraactc" || cmd == "neighborhood octotetracontic edge" || cmd == "gnnhnonatetraactc" || cmd == "neighborhood hexaoctacontyl sombor" || cmd == "gnnarso" || cmd == "gnnnonatetraactcnhnonatetraactcnarso" {
-        super::dispatch_graph_topo_indices75(sink);
-    } else if cmd == "graph topo74" || cmd == "gtopo74" || cmd == "neighborhood octotetracontic" || cmd == "gnoctotetraactc" || cmd == "neighborhood heptotetracontic edge" || cmd == "gnhoctotetraactc" || cmd == "neighborhood tetrahexacontyl sombor" || cmd == "gnnaqso" || cmd == "gnoctotetraactcnhoctotetraactcnaqso" {
-        super::dispatch_graph_topo_indices74(sink);
-    } else if cmd == "graph topo73" || cmd == "gtopo73" || cmd == "neighborhood heptatetracontic" || cmd == "gnheptetraactc" || cmd == "neighborhood hexatetracontic edge" || cmd == "gnhheptetraactc" || cmd == "neighborhood docosacontyl sombor" || cmd == "gnnapso" || cmd == "gnheptetraactcnhheptetraactcnapso" {
-        super::dispatch_graph_topo_indices73(sink);
-    } else if cmd == "graph topo72" || cmd == "gtopo72" || cmd == "neighborhood hexatetracontic" || cmd == "gnhextetraactc" || cmd == "neighborhood pentatetracontic edge" || cmd == "gnhhextetraactc" || cmd == "neighborhood octacontyl sombor" || cmd == "gnnaoso" || cmd == "gnhextetraactcnhhextetraactcnaoso" {
-        super::dispatch_graph_topo_indices72(sink);
-    } else if cmd == "graph topo64" || cmd == "gtopo64" || cmd == "neighborhood octatriacontic" || cmd == "gnoctatriactc" || cmd == "neighborhood heptatriacontic edge" || cmd == "gnhoctatriactc" || cmd == "neighborhood tetrahexacontyl sombor" || cmd == "gnnagso" || cmd == "gnoctatriactcnhoctatriactcnagso" {
-        super::dispatch_graph_topo_indices64(sink);
-    } else if cmd == "graph topo63" || cmd == "gtopo63" || cmd == "neighborhood heptatriacontic" || cmd == "gnheptatriactc" || cmd == "neighborhood hexatriacontic edge" || cmd == "gnnhheptatriactc" || cmd == "neighborhood hexahexacontyl sombor" || cmd == "gnafso" || cmd == "gnheptatriactcnhheptatriactcnafso" {
-        super::dispatch_graph_topo_indices63(sink);
-    } else if cmd == "graph topo62" || cmd == "gtopo62" || cmd == "neighborhood hexatriacontic" || cmd == "gnhexatriactc" || cmd == "neighborhood pentatriacontic edge" || cmd == "gnnhhexatriactc" || cmd == "neighborhood hexacontyl sombor" || cmd == "gnnaeso" || cmd == "gnhexatriactcnhhexatriactcnaeso" {
-        super::dispatch_graph_topo_indices62(sink);
-    } else if cmd == "graph topo61" || cmd == "gtopo61" || cmd == "neighborhood pentatriacontic" || cmd == "gnpenttriactc" || cmd == "neighborhood tetratriacontic edge" || cmd == "gnhpenttriactc" || cmd == "neighborhood octopentacontyl sombor" || cmd == "gnadso" || cmd == "gnpenttriactcnhpenttriactcnadso" {
-        super::dispatch_graph_topo_indices61(sink);
-    } else if cmd == "graph topo60" || cmd == "gtopo60" || cmd == "neighborhood tetratriacontic" || cmd == "gntetrtriactc" || cmd == "neighborhood tritriacontic edge" || cmd == "gnhtetrtriactc" || cmd == "neighborhood hexapentacontyl sombor" || cmd == "gnnacso" || cmd == "gntetrtriactcnhtetrtriactcnacso" {
-        super::dispatch_graph_topo_indices60(sink);
-    } else if cmd == "graph topo59" || cmd == "gtopo59" || cmd == "neighborhood tritriacontic" || cmd == "gntritriactc" || cmd == "neighborhood dotriacontic edge" || cmd == "gnhtritriactc" || cmd == "neighborhood dopentatecontyl sombor" || cmd == "gnnabso" || cmd == "gntritriactcnhtritriactcnabso" {
-        super::dispatch_graph_topo_indices59(sink);
-    } else if cmd == "graph topo58" || cmd == "gtopo58" || cmd == "neighborhood dotriacontic" || cmd == "gndotriactc" || cmd == "neighborhood hentriacontic edge" || cmd == "gnhdotriactc" || cmd == "neighborhood dopentecontyl sombor" || cmd == "gnnaaso" || cmd == "gndotriactcnhdotriactcnaaso" {
-        super::dispatch_graph_topo_indices58(sink);
-    } else if cmd == "graph topo57" || cmd == "gtopo57" || cmd == "neighborhood hentriacontic" || cmd == "gnhentriactc" || cmd == "neighborhood triacontic edge" || cmd == "gnnhentriactc" || cmd == "neighborhood pentacontyl sombor" || cmd == "gnbso" || cmd == "gnhentriactcnhhentriactcnbso" {
-        super::dispatch_graph_topo_indices57(sink);
-    } else if cmd == "graph topo56" || cmd == "gtopo56" || cmd == "neighborhood triacontyl" || cmd == "gntriac" || cmd == "gntriactl" || cmd == "gntriactc" || cmd == "neighborhood nonacosic edge" || cmd == "gnhtriactc" || cmd == "neighborhood octatetracontyl sombor" || cmd == "gnaso" || cmd == "gntriactcnhtriactcnaso" {
-        super::dispatch_graph_topo_indices56(sink);
-    } else if cmd == "graph topo55" || cmd == "gtopo55" || cmd == "neighborhood nonacosic" || cmd == "gnnon atc" || cmd == "gnnona tc" || cmd == "gnnonatc" || cmd == "neighborhood octacosic edge" || cmd == "gnhnonatc" || cmd == "neighborhood hexatetracontyl sombor" || cmd == "gnzso" || cmd == "gnnonatcnhnonatcnzso" {
-        super::dispatch_graph_topo_indices55(sink);
-    } else if cmd == "graph topo54" || cmd == "gtopo54" || cmd == "neighborhood octacosic" || cmd == "gnoctatc" || cmd == "neighborhood heptacosic edge" || cmd == "gnhoctatc" || cmd == "neighborhood tetratetracontyl sombor" || cmd == "gnyso" || cmd == "gnoctatcnhoctatcnyso" {
-        super::dispatch_graph_topo_indices54(sink);
-    } else if cmd == "graph topo53" || cmd == "gtopo53" || cmd == "neighborhood heptacosic" || cmd == "gnheptatc" || cmd == "neighborhood hexacosic edge" || cmd == "gnhheptatc" || cmd == "neighborhood dotetracontyl sombor" || cmd == "gnxso" || cmd == "gnheptatcnhheptatcnxso" {
-        super::dispatch_graph_topo_indices53(sink);
-    } else if cmd == "graph topo52" || cmd == "gtopo52" || cmd == "neighborhood hexacosic" || cmd == "gnhexatc" || cmd == "neighborhood pentacosic edge" || cmd == "gnhhexatc" || cmd == "neighborhood tetracontyl sombor" || cmd == "gnvso" || cmd == "gnhexatcnhhexatcnvso" {
-        super::dispatch_graph_topo_indices52(sink);
-    } else if cmd == "graph topo51" || cmd == "gtopo51" || cmd == "neighborhood pentacosic" || cmd == "gnpenttc" || cmd == "neighborhood tetracosic edge" || cmd == "gnhpenttc" || cmd == "neighborhood octatriacontyl sombor" || cmd == "gnuso" || cmd == "gnpenttcnhpenttcnuso" {
-        super::dispatch_graph_topo_indices51(sink);
-    } else if cmd == "graph topo50" || cmd == "gtopo50" || cmd == "neighborhood tetracosic" || cmd == "gntetrtc" || cmd == "neighborhood tricosic edge" || cmd == "gnhtetrtc" || cmd == "neighborhood hexatriacontyl sombor" || cmd == "gnsso" || cmd == "gntetrtcnhtetrtcnsso" {
-        super::dispatch_graph_topo_indices50(sink);
-    } else if cmd == "graph topo49" || cmd == "gtopo49" || cmd == "neighborhood tricosic" || cmd == "gntrictc" || cmd == "neighborhood docosic edge" || cmd == "gnhtrictc" || cmd == "neighborhood tetratriacontyl sombor" || cmd == "gnrso" || cmd == "gntrictcnhtrictcnrso" {
-        super::dispatch_graph_topo_indices49(sink);
-    } else if cmd == "graph topo48" || cmd == "gtopo48" || cmd == "neighborhood docosic" || cmd == "gndoctc" || cmd == "neighborhood heneicosic edge" || cmd == "gnhdoctc" || cmd == "neighborhood dotriacontyl sombor" || cmd == "gnqso" || cmd == "gndoctcnhdoctcnqso" {
-        super::dispatch_graph_topo_indices48(sink);
-    } else if let Some(vec_str) = cmd
-        .strip_prefix("graph arborescence ")
-        .or_else(|| cmd.strip_prefix("garborescence "))
-        .or_else(|| cmd.strip_prefix("arborescence "))
-        .or_else(|| cmd.strip_prefix("gmsa "))
-        .or_else(|| cmd.strip_prefix("min arborescence "))
-    {
-        match gos_protocol::VectorAddress::parse(vec_str.trim()) {
-            Some(root) => super::dispatch_graph_arborescence(sink, root),
-            None => {
-                super::set_color(sink, 12, 0);
-                super::print_str(sink, " graph arborescence: expected <root> vector (e.g. graph arborescence 1.0.0.1)\n");
-                super::set_color(sink, 7, 0);
-            }
-        }
-    } else if let Some(vec_str) = cmd
-        .strip_prefix("graph domtree ")
-        .or_else(|| cmd.strip_prefix("gdomtree "))
-        .or_else(|| cmd.strip_prefix("dominator "))
-        .or_else(|| cmd.strip_prefix("gdom "))
-    {
-        match gos_protocol::VectorAddress::parse(vec_str.trim()) {
-            Some(start) => super::dispatch_graph_domtree(sink, start),
-            None => {
-                super::set_color(sink, 12, 0);
-                super::print_str(sink, " graph domtree: expected <start> vector (e.g. graph domtree 1.0.0.1)\n");
-                super::set_color(sink, 7, 0);
-            }
-        }
-    } else if let Some(pair_str) = cmd
-        .strip_prefix("graph predict ")
-        .or_else(|| cmd.strip_prefix("gpredict "))
-        .or_else(|| cmd.strip_prefix("link predict "))
-        .or_else(|| cmd.strip_prefix("predict "))
-    {
-        let trimmed = pair_str.trim();
-        if let Some(space) = trimmed.find(' ') {
-            let u_s = trimmed[..space].trim();
-            let v_s = trimmed[space + 1..].trim();
-            match (gos_protocol::VectorAddress::parse(u_s), gos_protocol::VectorAddress::parse(v_s)) {
-                (Some(u), Some(v)) => super::dispatch_graph_predict(sink, u, v),
-                _ => {
-                    super::set_color(sink, 12, 0);
-                    super::print_str(sink, " graph predict: expected <u> <v> (e.g. graph predict 1.0.0.1 1.0.0.2)\n");
-                    super::set_color(sink, 7, 0);
-                }
-            }
-        } else {
-            super::set_color(sink, 12, 0);
-            super::print_str(sink, " graph predict: expected <u> <v> (e.g. graph predict 1.0.0.1 1.0.0.2)\n");
-            super::set_color(sink, 7, 0);
-        }
-    } else if let Some(k_str) = cmd
-        .strip_prefix("graph rich club ")
-        .or_else(|| cmd.strip_prefix("richclub "))
-        .or_else(|| cmd.strip_prefix("grichclub "))
-    {
-        let k_trimmed = k_str.trim();
-        let mut k_val: u8 = 1;
-        let mut k_valid = !k_trimmed.is_empty();
-        if k_valid {
-            let mut v: u16 = 0;
-            for b in k_trimmed.bytes() {
-                if b < b'0' || b > b'9' { k_valid = false; break; }
-                v = v.saturating_mul(10).saturating_add((b - b'0') as u16);
-                if v > 255 { k_valid = false; break; }
-            }
-            if k_valid { k_val = v as u8; }
-        }
-        if k_valid {
-            super::dispatch_graph_rich_club(sink, k_val);
-        } else {
-            super::set_color(sink, 12, 0);
-            super::print_str(sink, " graph rich club: k must be 0\u{2013}255, e.g. `graph rich club 2`\n");
-            super::set_color(sink, 7, 0);
-        }
-    } else if let Some(pair_str) = cmd
-        .strip_prefix("graph flow ")
-        .or_else(|| cmd.strip_prefix("flow "))
-        .or_else(|| cmd.strip_prefix("max flow ")
-            .or_else(|| cmd.strip_prefix("maxflow ")))
-    {
-        // Expect "<source_vec> <sink_vec>"
-        let trimmed = pair_str.trim();
-        if let Some(space) = trimmed.find(' ') {
-            let src_s = trimmed[..space].trim();
-            let snk_s = trimmed[space + 1..].trim();
-            match (gos_protocol::VectorAddress::parse(src_s), gos_protocol::VectorAddress::parse(snk_s)) {
-                (Some(src), Some(snk)) => super::dispatch_graph_flow(sink, src, snk),
-                _ => {
-                    super::set_color(sink, 12, 0);
-                    super::print_str(sink, " graph flow: expected <source> <sink> (e.g. graph flow 1.0.0.1 1.0.0.2)\n");
-                    super::set_color(sink, 7, 0);
-                }
-            }
-        } else {
-            super::set_color(sink, 12, 0);
-            super::print_str(sink, " graph flow: expected <source> <sink> (e.g. graph flow 1.0.0.1 1.0.0.2)\n");
-            super::set_color(sink, 7, 0);
-        }
-    } else if let Some(vec_str) = cmd
-        .strip_prefix("graph shortest ")
-        .or_else(|| cmd.strip_prefix("shortest "))
-        .or_else(|| cmd.strip_prefix("graph dijkstra "))
-        .or_else(|| cmd.strip_prefix("dijkstra "))
-    {
-        match gos_protocol::VectorAddress::parse(vec_str.trim()) {
-            Some(src) => super::dispatch_graph_shortest(sink, src),
-            None => {
-                super::set_color(sink, 12, 0);
-                super::print_str(sink, " graph shortest: invalid vector (e.g. 1.0.0.1)\n");
-                super::set_color(sink, 7, 0);
-            }
-        }
-    } else if let Some(vec_str) = cmd
-        .strip_prefix("graph reachable ")
-        .or_else(|| cmd.strip_prefix("reachable "))
-        .or_else(|| cmd.strip_prefix("reach "))
-        .or_else(|| cmd.strip_prefix("graph reach "))
-    {
-        if let Some(vec) = gos_protocol::VectorAddress::parse(vec_str.trim()) {
-            super::dispatch_graph_reachable(sink, vec);
-        } else {
-            super::set_color(sink, 12, 0);
-            super::print_str(sink, " graph reachable requires a vector address (e.g. graph reachable 6.1.0.0)\n");
-            super::set_color(sink, 7, 0);
-        }
     } else if cmd == "graph topo" || cmd == "topo" {
         super::dispatch_graph_topo(sink, None);
     } else if let Some(l4_str) = cmd
@@ -2740,7 +2130,7 @@ fn dispatch_text_command(
         // Brand string: leaves 0x8000_0002..0x8000_0004, 12 dwords = 48 bytes.
         let mut brand = [0u8; 48];
         for (i, leaf) in (0x8000_0002u32..=0x8000_0004u32).enumerate() {
-            let result = unsafe { core::arch::x86_64::__cpuid(leaf) };
+            let result = core::arch::x86_64::__cpuid(leaf);
             let off = i * 16;
             brand[off..off + 4].copy_from_slice(&result.eax.to_le_bytes());
             brand[off + 4..off + 8].copy_from_slice(&result.ebx.to_le_bytes());
@@ -2756,7 +2146,7 @@ fn dispatch_text_command(
         }
         super::print_str(sink, "\n");
         // Feature flags: leaf 1 ECX and EDX.
-        let feat = unsafe { core::arch::x86_64::__cpuid(1) };
+        let feat = core::arch::x86_64::__cpuid(1);
         let ecx = feat.ecx;
         let edx = feat.edx;
         super::print_str(sink, "  features:");
@@ -2776,7 +2166,7 @@ fn dispatch_text_command(
         if edx & (1 << 9)  != 0 { super::print_str(sink, " APIC"); }
         super::print_str(sink, "\n");
         // Physical/logical core count from leaf 4.
-        let topo = unsafe { core::arch::x86_64::__cpuid_count(4, 0) }; // leaf 4 sub-leaf 0
+        let topo = core::arch::x86_64::__cpuid_count(4, 0); // leaf 4 sub-leaf 0
         let phys_cores = ((topo.eax >> 26) & 0x3F) + 1;
         let leaf1_ebx = feat.ebx;
         let logical_per_package = (leaf1_ebx >> 16) & 0xFF;
@@ -2786,10 +2176,10 @@ fn dispatch_text_command(
         super::print_num_inline(sink, logical_per_package as usize);
         super::print_str(sink, "\n");
         // Max CPUID leaf.
-        let max_leaf = unsafe { core::arch::x86_64::__cpuid(0) }; // max basic leaf
+        let max_leaf = core::arch::x86_64::__cpuid(0); // max basic leaf
         super::print_str(sink, "  max-leaf: ");
         super::print_num_inline(sink, max_leaf.eax as usize);
-        let max_ext = unsafe { core::arch::x86_64::__cpuid(0x8000_0000) }; // max ext leaf
+        let max_ext = core::arch::x86_64::__cpuid(0x8000_0000); // max ext leaf
         super::print_str(sink, "  max-ext-leaf: ");
         // Print hex for extended leaf
         let v = max_ext.eax;
@@ -3545,6 +2935,10 @@ fn dispatch_text_command(
             super::set_color(sink, 15, 0);
             super::print_str(sink, cmd);
             super::print_str(sink, "\n");
+            if cfg!(not(feature = "analytics")) && cmd.starts_with("graph ") {
+                super::set_color(sink, 8, 0);
+                super::print_str(sink, " graph metrics need a kernel built with --features analytics\n");
+            }
         } else {
             super::print_str(sink, " unknown command payload contains non-ascii bytes\n");
         }

@@ -3,14 +3,19 @@
 use core::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
 #[cfg(test)]
 use core::sync::atomic::AtomicUsize;
+#[cfg(test)]
+use gos_protocol::ModuleEntry;
 
 use gos_protocol::{
     abi_compatible, fixed_bytes_16, CapabilitySpec, CapabilityToken, ClaimId, ClaimPolicy,
-    ControlPlaneMessageKind, DomainId, EndpointId, ExecutionLaneClass, GraphSnapshot,
+    ControlPlaneMessageKind, DomainId, EndpointId, ExecutionLaneClass, GraphEdgeDirection,
+    GraphEdgeSummary, GraphSnapshot,
     HeapQuota, ImportSpec, LeaseEpoch, ModuleAbiV1, ModuleCallStatus, ModuleDescriptor,
-    ModuleEntry, ModuleFaultPolicy, ModuleHandle, ModuleId, ModuleLifecycle,
+    ModuleEntryPoint, ModuleFaultPolicy, ModuleHandle, ModuleId, ModuleImageFormat,
+    ModuleImageSegment, ModuleLifecycle, ModuleSegmentKind,
     ModuleMessage, NodeId, NodeInstanceId, NodeInstanceLifecycle, NodeTemplateId,
-    PermissionSpec, PluginId, PreemptPolicy, ResourceId, ResourceLease, SpawnPolicy,
+    MODULE_FLAG_USER,
+    PermissionSpec, PluginId, PreemptPolicy, ResourceId, ResourceLease, RuntimeEdgeType, SpawnPolicy,
     RESOURCE_BLOCK_DEVICE, RESOURCE_DISPLAY_CONSOLE, RESOURCE_FILE_HANDLE,
     RESOURCE_FRAME_ALLOC, RESOURCE_GPU_ACCEL, RESOURCE_GPU_MEMORY,
     RESOURCE_HEAP_SOURCE, RESOURCE_PAGE_MAPPER, RESOURCE_SOCKET, MODULE_ABI_VERSION,
@@ -80,6 +85,18 @@ pub enum SupervisorError {
     DomainCreateFailed,
     DomainTeardownFailed,
     AbiVersionMismatch,
+    /// ADR-019 §五 Phase 1 step D — `map_loaded_segments`'s re-run of
+    /// `gos_loader::gosmod::load_etdyn` against the domain's real
+    /// `image_base` failed (distinct from `DomainCreateFailed`, which is
+    /// specifically `k_vmm::create_isolated_address_space` itself).
+    LoadedModuleLayoutFailed,
+    /// ADR-019 §五 Phase 1 step D — `k_vmm::map_module_segments` failed
+    /// after a successful layout.
+    LoadedModuleMapFailed,
+    /// ADR-019 §五 Phase 1 step F — `k_vmm::fork_cow_range` failed while
+    /// cloning a parent module's domain for a forked child (distinct from
+    /// `DomainCreateFailed`, which is the child's fresh root allocation).
+    ForkCowShareFailed,
 }
 
 /// One row in the `module_page` / `ps` listing.
@@ -302,10 +319,10 @@ impl ModuleSource {
         }
     }
 
-    fn entry(&self) -> ModuleEntry {
+    fn entry_point(&self) -> ModuleEntryPoint {
         match *self {
             Self::Descriptor(descriptor) => descriptor.entry,
-            Self::Empty => ModuleEntry::NONE,
+            Self::Empty => ModuleEntryPoint::NONE,
         }
     }
 
@@ -329,6 +346,15 @@ impl ModuleSource {
                 }
             }
             Self::Empty => DEFAULT_IMAGE_WINDOW,
+        }
+    }
+
+    /// ADR-019 §五 Phase 1 step D — the raw ELF bytes `install_loaded_module`
+    /// leased into `IMAGE_BYTES_POOL`, empty for every `Builtin` descriptor.
+    fn image_bytes(&self) -> &'static [u8] {
+        match *self {
+            Self::Descriptor(descriptor) => descriptor.image_bytes,
+            Self::Empty => &[],
         }
     }
 }
@@ -401,6 +427,87 @@ fn create_domain_root(
     _ipc_len: u64,
 ) -> Result<u64, SupervisorError> {
     Err(SupervisorError::DomainCreateFailed)
+}
+
+/// ADR-019 §五 Phase 1 step D — max size of the *laid-out* image
+/// (post `.bss` expansion, which can be larger than the raw ELF file
+/// `MAX_LOADED_IMAGE_BYTES` bounds). Reused across calls -- `map_module`
+/// runs strictly sequentially in this single-threaded kernel, so one
+/// static scratch buffer is sound and avoids a second per-module pool
+/// for data that's only needed transiently during this one mapping step
+/// (unlike `image_bytes`/`segments`, which must outlive it).
+#[cfg(all(feature = "kernel-vmm", not(any(test, feature = "host-testing"))))]
+const MAX_LOADED_LAYOUT_BYTES: usize = 32 * 1024;
+
+#[cfg(all(feature = "kernel-vmm", not(any(test, feature = "host-testing"))))]
+static LAYOUT_SCRATCH: Mutex<[u8; MAX_LOADED_LAYOUT_BYTES]> = Mutex::new([0u8; MAX_LOADED_LAYOUT_BYTES]);
+
+/// Lay out (relocating against the domain's real `image_base`, only now
+/// known) and map a `Loaded`-format module's segments into its domain's
+/// image window with correct per-segment R/W/X permissions, overriding
+/// `create_domain_root`'s blanket mapping. No-op for `Builtin` sources
+/// (`image_bytes` is empty) or if there is nothing to load.
+#[cfg(all(feature = "kernel-vmm", not(any(test, feature = "host-testing"))))]
+fn map_loaded_segments(domain: &ModuleDomain, image_bytes: &[u8]) -> Result<(), SupervisorError> {
+    if image_bytes.is_empty() {
+        return Ok(());
+    }
+    let mut scratch = LAYOUT_SCRATCH.lock();
+    let loaded = gos_loader::gosmod::load_etdyn(image_bytes, &mut scratch[..], domain.image_base)
+        .map_err(|_| SupervisorError::LoadedModuleLayoutFailed)?;
+    unsafe {
+        k_vmm::map_module_segments(
+            domain.root_table_phys,
+            domain.image_base,
+            &scratch[..loaded.image_size as usize],
+            loaded.segments(),
+        )
+        .map_err(|_| SupervisorError::LoadedModuleMapFailed)
+    }
+}
+
+#[cfg(any(test, feature = "host-testing"))]
+fn map_loaded_segments(_domain: &ModuleDomain, _image_bytes: &[u8]) -> Result<(), SupervisorError> {
+    Ok(())
+}
+
+#[cfg(not(any(feature = "kernel-vmm", test, feature = "host-testing")))]
+fn map_loaded_segments(_domain: &ModuleDomain, image_bytes: &[u8]) -> Result<(), SupervisorError> {
+    if image_bytes.is_empty() {
+        Ok(())
+    } else {
+        Err(SupervisorError::DomainCreateFailed)
+    }
+}
+
+/// ADR-019 §五 Phase 1 step F — CoW-share `parent`'s image and stack
+/// windows into `child` (both already point at the same virtual
+/// addresses -- `fork_domain` built `child` that way on purpose, since
+/// `k_vmm::fork_cow_range` keys its parent/child page lookups off one
+/// shared `virt_base`). IPC and heap are deliberately not shared here:
+/// IPC endpoints and heap grants are per-instance kernel objects the
+/// child doesn't have yet (it has no instance at all -- see
+/// `fork_module_domain`'s doc comment), not memory content that would
+/// mean anything to copy.
+#[cfg(all(feature = "kernel-vmm", not(any(test, feature = "host-testing"))))]
+fn fork_cow_windows(parent: &ModuleDomain, child: &ModuleDomain) -> Result<(), SupervisorError> {
+    unsafe {
+        k_vmm::fork_cow_range(parent.root_table_phys, child.root_table_phys, parent.image_base, parent.image_len)
+            .map_err(|_| SupervisorError::ForkCowShareFailed)?;
+        k_vmm::fork_cow_range(parent.root_table_phys, child.root_table_phys, parent.stack_base, parent.stack_len)
+            .map_err(|_| SupervisorError::ForkCowShareFailed)?;
+    }
+    Ok(())
+}
+
+#[cfg(any(test, feature = "host-testing"))]
+fn fork_cow_windows(_parent: &ModuleDomain, _child: &ModuleDomain) -> Result<(), SupervisorError> {
+    Ok(())
+}
+
+#[cfg(not(any(feature = "kernel-vmm", test, feature = "host-testing")))]
+fn fork_cow_windows(_parent: &ModuleDomain, _child: &ModuleDomain) -> Result<(), SupervisorError> {
+    Err(SupervisorError::ForkCowShareFailed)
 }
 
 #[cfg(all(feature = "kernel-vmm", not(any(test, feature = "host-testing"))))]
@@ -1213,12 +1320,43 @@ impl Supervisor {
         let base = DOMAIN_BASE + ((domain_id.0 - 1) * DOMAIN_STRIDE);
         let image_len = source.image_len();
         let image_base = base;
+        // ADR-019 §五 Phase 1 -- round up to a page boundary before using
+        // this to place the *next* window. Every pre-Phase-1 caller's
+        // image_len came from DEFAULT_IMAGE_WINDOW (already page-sized),
+        // so this rounding was always a no-op and the bug this closes
+        // was never reachable: a Loaded module's image_len is a real
+        // segment's raw byte size (e.g. 9), and map_anonymous_window's
+        // Page::containing_address rounds the *mapped* window down to a
+        // page boundary regardless -- leaving stack_base (and stack_top,
+        // which enter_ring3 uses as the ring3 RSP) pointing a few bytes
+        // past the actual mapped stack window's end, into unmapped
+        // memory. Real symptom: a silent hang after a successful iretq
+        // (confirmed via an inline pre-iretq serial marker -- ring3 was
+        // genuinely entered, then presumably faulted immediately on
+        // first stack touch with no valid TSS.RSP0 to handle it).
+        const PAGE_SIZE: u64 = 0x1000;
+        let image_len = (image_len + PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
         let stack_base = image_base + image_len + 0x10_000;
         let ipc_base = stack_base + DEFAULT_STACK_WINDOW + 0x10_000;
         let heap_base = ipc_base + DEFAULT_IPC_WINDOW + 0x10_000;
+        // ADR-019 §五 Phase 1 step D — a Loaded-format module gets its
+        // image window populated later, per-segment, by
+        // map_loaded_segments (once this domain's real image_base
+        // exists). Passing the real image_len here would make this call
+        // blanket-map the same pages map_loaded_segments then tries to
+        // map_to again -- map_to fails on an already-mapped page, so
+        // this MUST stay 0 for Loaded sources. Offset math above still
+        // uses the (page-rounded) image_len so the domain's other
+        // windows don't overlap the image space regardless of which
+        // path populates it.
+        let mapped_image_len = if matches!(source.entry_point(), ModuleEntryPoint::Loaded { .. }) {
+            0
+        } else {
+            image_len
+        };
         let root_table_phys = create_domain_root(
             image_base,
-            image_len,
+            mapped_image_len,
             stack_base,
             DEFAULT_STACK_WINDOW,
             ipc_base,
@@ -1237,6 +1375,46 @@ impl Supervisor {
             heap_len: DEFAULT_HEAP_WINDOW,
             isolated: true,
         })
+    }
+
+    /// ADR-019 §五 Phase 1 step F — clone `parent`'s domain for a forked
+    /// child: a fresh page-table root (genuinely distinct `root_table_phys`,
+    /// same as `build_domain` guarantees for every domain) at the SAME
+    /// image/stack virtual addresses as `parent`. Reusing `parent`'s
+    /// addresses isn't a shortcut -- it's required: `fork_cow_range` looks
+    /// up the same `virt_base` against both the parent and child page-table
+    /// roots, exactly like two real Unix processes running the same binary
+    /// at the same conventional VA range while never sharing page tables.
+    /// IPC gets a fresh window (see `fork_cow_windows`'s doc comment);
+    /// `heap_base`/`heap_len` are copied through unchanged but nothing maps
+    /// them here -- same as every other domain, heap pages are mapped
+    /// on-demand by `request_pages`.
+    fn fork_domain(&mut self, parent: &ModuleDomain) -> Result<ModuleDomain, SupervisorError> {
+        let domain_id = DomainId::new(self.next_domain);
+        self.next_domain += 1;
+        let root_table_phys = create_domain_root(
+            parent.image_base,
+            0, // deferred -- fork_cow_windows populates this from parent
+            parent.stack_base,
+            0, // deferred -- fork_cow_windows populates this from parent
+            parent.ipc_base,
+            parent.ipc_len,
+        )?;
+        let child = ModuleDomain {
+            id: domain_id,
+            root_table_phys,
+            image_base: parent.image_base,
+            image_len: parent.image_len,
+            stack_base: parent.stack_base,
+            stack_len: parent.stack_len,
+            ipc_base: parent.ipc_base,
+            ipc_len: parent.ipc_len,
+            heap_base: parent.heap_base,
+            heap_len: parent.heap_len,
+            isolated: true,
+        };
+        fork_cow_windows(parent, &child)?;
+        Ok(child)
     }
 
     fn install_source(&mut self, source: ModuleSource) -> Result<ModuleHandle, SupervisorError> {
@@ -1310,6 +1488,13 @@ impl Supervisor {
         }
         if self.modules[slot].domain.root_table_phys == 0 {
             self.modules[slot].domain = self.build_domain(source)?;
+            // ADR-019 §五 Phase 1 step D — a Loaded-format module's real
+            // image_base only exists from this point on (the domain
+            // above just claimed it); lay out + relocate + map with
+            // correct per-segment permissions now, overriding
+            // build_domain's blanket window mapping. Builtins take the
+            // early-return no-op path (image_bytes is empty for them).
+            map_loaded_segments(&self.modules[slot].domain, source.image_bytes())?;
         }
         self.modules[slot].state = ModuleLifecycle::Mapped;
         Ok(())
@@ -1355,14 +1540,47 @@ impl Supervisor {
         }
     }
 
+    /// ADR-019 §五 item 5 — ring3 entry into a loaded ELF module's image.
+    ///
+    /// A first attempt at this duplicated `enter_ring3`'s naked-asm shape
+    /// into this crate and hung on real QEMU boot before `iretq`, root
+    /// cause never pinned down -- see the ADR's own §五 item 5 text for
+    /// that full diagnostic trail before assuming this implementation is
+    /// equivalent to it. This version does not duplicate any asm: it
+    /// calls through `ring3_enter_domain`, which calls the kernel's
+    /// unmodified, already-proven `enter_ring3` via a registered function
+    /// pointer (`register_ring3_entry`, set once at boot by gos-kernel).
+    /// `entry_offset` is relative to the module's domain `image_base`
+    /// (see `ModuleEntryPoint::Loaded`'s own doc comment).
+    fn enter_loaded_module(
+        &mut self,
+        handle: ModuleHandle,
+        _instance_id: NodeInstanceId,
+        entry_offset: u64,
+    ) -> Result<(), SupervisorError> {
+        let slot = self.find_module_slot(handle)?;
+        let domain = self.modules[slot].domain;
+        let entry_va = domain.image_base + entry_offset;
+        let stack_top = domain.stack_base + domain.stack_len;
+        unsafe { ring3_enter_domain(domain.root_table_phys, entry_va, stack_top) }
+            .map_err(|_| SupervisorError::ModuleRejected)
+    }
+
     fn instantiate_module(&mut self, handle: ModuleHandle) -> Result<(), SupervisorError> {
         let slot = self.find_module_slot(handle)?;
         if self.modules[slot].state != ModuleLifecycle::Mapped {
             return Err(SupervisorError::InvalidState);
         }
-        let entry = self.modules[slot].source.entry();
         let instance_id = self.ensure_primary_instance(handle)?;
-        self.call_entry(handle, instance_id, entry.module_init)?;
+        match self.modules[slot].source.entry_point() {
+            ModuleEntryPoint::Native(entry) => {
+                self.call_entry(handle, instance_id, entry.module_init)?;
+            }
+            // ADR-019 §五 item 5: a loaded ELF process has one ring3
+            // entry point (start_module below), not separate lifecycle
+            // callbacks -- module_init is a no-op for it.
+            ModuleEntryPoint::Loaded { .. } => {}
+        }
         self.modules[slot].state = ModuleLifecycle::Instantiated;
         Ok(())
     }
@@ -1391,10 +1609,19 @@ impl Supervisor {
         if !matches!(self.modules[slot].state, ModuleLifecycle::Instantiated | ModuleLifecycle::Stopped) {
             return Err(SupervisorError::InvalidState);
         }
-        // Phase E.3: User-level modules require the Ring 3 dispatch
-        // trampoline (B.4.6.x + E.2 sysret path).  Until that lands we
-        // refuse to start them — same shape as a missing dependency.
-        if matches!(self.modules[slot].source.privilege(), gos_protocol::Privilege::User) {
+        // Phase E.3 / ADR-019 §五 Phase 1 step E: the only combination
+        // that's never meaningful is Native + User -- a compiled-in
+        // Ring0 function pointer baked into the kernel binary has no
+        // way to run at CPL3, so that pairing is still refused, same
+        // shape as a missing dependency. A Loaded module (an ELF image
+        // mapped into its own domain) is exactly what Privilege::User
+        // exists for, and now has a real dispatch path
+        // (enter_loaded_module -> ring3_enter_domain, see ADR-019
+        // §五-5) -- it used to be rejected unconditionally only because
+        // that path didn't exist yet.
+        if self.modules[slot].source.privilege() == gos_protocol::Privilege::User
+            && matches!(self.modules[slot].source.entry_point(), ModuleEntryPoint::Native(_))
+        {
             return Err(SupervisorError::ModuleRejected);
         }
         if self.modules[slot].state == ModuleLifecycle::Stopped {
@@ -1402,9 +1629,20 @@ impl Supervisor {
             self.map_module(handle)?;
             self.instantiate_module(handle)?;
         }
-        let entry = self.modules[slot].source.entry();
         let instance_id = self.ensure_primary_instance(handle)?;
-        self.call_entry(handle, instance_id, entry.module_start)?;
+        match self.modules[slot].source.entry_point() {
+            ModuleEntryPoint::Native(entry) => {
+                self.call_entry(handle, instance_id, entry.module_start)?;
+            }
+            // Unreachable today: the Privilege::User check above already
+            // rejects every module that could carry a Loaded entry point
+            // (see ModuleEntryPoint's doc comment). Wired ahead of that
+            // gate lifting so the real dispatch is a drop-in, not a
+            // redesign -- see ADR-019 §五 item 5 before implementing it.
+            ModuleEntryPoint::Loaded { entry_offset } => {
+                self.enter_loaded_module(handle, instance_id, entry_offset)?;
+            }
+        }
         let _ = self.enqueue_ready_instance(instance_id);
         self.publish_exports(handle)?;
         // Propagate instance identity into the runtime so dispatched
@@ -1548,9 +1786,13 @@ impl Supervisor {
         ) {
             return Err(SupervisorError::InvalidState);
         }
-        let entry = self.modules[slot].source.entry();
         let instance_id = self.primary_instance_for_module(handle).unwrap_or(NodeInstanceId::ZERO);
-        self.call_entry(handle, instance_id, entry.module_stop)?;
+        if let ModuleEntryPoint::Native(entry) = self.modules[slot].source.entry_point() {
+            self.call_entry(handle, instance_id, entry.module_stop)?;
+        }
+        // ModuleEntryPoint::Loaded: no module_stop callback (ADR-019's
+        // POSIX-process model) -- teardown below (revoke/drain/unmap)
+        // handles it uniformly regardless of image_format.
         self.modules[slot].state = ModuleLifecycle::Quiescing;
         self.revoke_capabilities(handle);
         self.drain_messages(handle);
@@ -2060,17 +2302,10 @@ impl Supervisor {
         ))
     }
 
-    /// Phase E.1: tick handler.  Decrements the active instance's
+    /// Phase E.1: charge a finished dispatch against the instance's
     /// time-slice budget; when it hits zero, set `preempt_requested`
-    /// so the runtime re-enqueues the instance after its current
-    /// callback returns.
-    fn on_tick(&mut self) {
-        let Some(instance_id) = gos_runtime::dispatching_instance() else {
-            return;
-        };
-        if instance_id == NodeInstanceId::ZERO {
-            return;
-        }
+    /// so the runtime re-enqueues the instance behind its peers.
+    fn charge_ticks(&mut self, instance_id: NodeInstanceId, ticks: u32) {
         let Ok(slot) = self.find_instance_slot(instance_id) else {
             return;
         };
@@ -2079,11 +2314,11 @@ impl Supervisor {
             return;
         }
         let remaining = self.instances[slot].time_slice_remaining;
-        if remaining <= 1 {
+        if remaining <= ticks {
             self.instances[slot].time_slice_remaining = 0;
             self.instances[slot].preempt_requested = true;
         } else {
-            self.instances[slot].time_slice_remaining = remaining - 1;
+            self.instances[slot].time_slice_remaining = remaining - ticks;
         }
     }
 
@@ -2746,17 +2981,17 @@ pub fn bootstrap(boot_payload: u64) {
         enter: trampoline_enter,
         leave: trampoline_leave,
     });
-    // Phase E.1: install the preemption scheduler so the PIT tick path
-    // can ask the supervisor "should this instance yield now?".
+    // Phase E.1: install the preemption scheduler so the runtime can charge
+    // each dispatch and ask "should this instance yield now?".
     gos_runtime::install_scheduler(gos_runtime::Scheduler {
-        on_tick: scheduler_on_tick,
+        charge_ticks: scheduler_charge_ticks,
         should_preempt: scheduler_should_preempt,
         clear_preempt: scheduler_clear_preempt,
     });
 }
 
-unsafe extern "C" fn scheduler_on_tick() {
-    SUPERVISOR.lock().on_tick();
+unsafe extern "C" fn scheduler_charge_ticks(instance_id: NodeInstanceId, ticks: u32) {
+    SUPERVISOR.lock().charge_ticks(instance_id, ticks);
 }
 
 unsafe extern "C" fn scheduler_should_preempt(instance_id: NodeInstanceId) -> bool {
@@ -2928,8 +3163,326 @@ unsafe fn cr3_switch_into(_target_root: u64) -> u64 {
 #[cfg(not(any(feature = "kernel-vmm", test, feature = "host-testing")))]
 unsafe fn cr3_restore(_token: u64) {}
 
+// ── ADR-019 §五-5 — ring3 entry via registered function pointer ────────────
+//
+// The reverted attempt at this (see the ADR's own §五 item 5 diagnostic
+// trail) duplicated `ring3_probe::enter_ring3`'s naked-asm shape into this
+// crate, since gos-supervisor cannot depend on gos-kernel. It hung before
+// `iretq` for a reason never pinned down. A follow-up probe
+// (`gos-kernel/src/ring3_multidomain_probe.rs`) isolated one candidate
+// variable -- "not the first isolated domain created this boot" -- and
+// ruled it out (PASS), narrowing suspicion specifically to the
+// duplication itself.
+//
+// Rather than keep hunting for why the duplicate hung, this sidesteps
+// duplication entirely: gos-kernel registers a pointer to its own
+// unmodified, already-proven `enter_ring3` once at boot
+// (`register_ring3_entry`), and this crate calls *through* that pointer
+// (`ring3_enter_domain`) instead of ever owning a second copy of the asm.
+// Dependency inversion via a stored function pointer, not a new pattern
+// in this codebase -- `ModuleAbiV1`/`KernelAbi` already register kernel
+// capabilities into modules the same way.
+
+type Ring3EntryFn = unsafe extern "C" fn(u64, u64, u64, u64);
+
+#[derive(Clone, Copy)]
+struct Ring3EntryConfig {
+    entry_fn: Ring3EntryFn,
+    user_cs: u64,
+    user_ss: u64,
+}
+
+static RING3_ENTRY: Mutex<Option<Ring3EntryConfig>> = Mutex::new(None);
+
+/// Register the kernel's proven ring3-entry mechanism. Called once from
+/// `gos-kernel`'s boot sequence after `ring3::init()` arms the syscall
+/// MSRs and `k_gdt::boot_init_gdt()` has populated the user selectors --
+/// `entry_fn` must be `ring3_probe::enter_ring3` (or another function
+/// with the exact same calling convention: save callee-saved regs, drop
+/// to CPL3 at `(rdi=user_rip, rsi=user_rsp)` using `(rdx=user_cs,
+/// rcx=user_ss)`, return only once a syscall handler longjmps back).
+/// Idempotent -- a second call simply overwrites the previous registration.
+pub fn register_ring3_entry(entry_fn: unsafe extern "C" fn(u64, u64, u64, u64), user_cs: u64, user_ss: u64) {
+    *RING3_ENTRY.lock() = Some(Ring3EntryConfig { entry_fn, user_cs, user_ss });
+}
+
+/// Switch into `domain_root`'s address space, drop to ring3 at
+/// `entry_va` with a stack at `stack_top` via the registered entry
+/// mechanism, and switch back once the excursion completes.
+///
+/// The registered function is synchronous -- it does not return to its
+/// caller until a syscall handler back in the kernel explicitly resumes
+/// it (see `ring3_probe::enter_ring3`'s own doc comment on how). So this
+/// function returning at all, rather than hanging, *is* the proof the
+/// excursion completed; there is no separate flag to check.
+///
+/// # Safety
+/// `domain_root` must be a valid page-table root (typically a
+/// `ModuleDomain::root_table_phys` from `create_domain_root`).
+/// `entry_va` must point to `PRESENT | USER_ACCESSIBLE` executable bytes
+/// and `stack_top` to a `PRESENT | USER_ACCESSIBLE | WRITABLE` stack,
+/// both already mapped in that domain's own page table.
+pub unsafe fn ring3_enter_domain(domain_root: u64, entry_va: u64, stack_top: u64) -> Result<(), &'static str> {
+    let config: Option<Ring3EntryConfig> = *RING3_ENTRY.lock();
+    let config = config.ok_or("ring3 entry mechanism not registered")?;
+    let token = cr3_switch_into(domain_root);
+    (config.entry_fn)(entry_va, stack_top, config.user_cs, config.user_ss);
+    cr3_restore(token);
+    Ok(())
+}
+
+// ── ADR-019 §五 Phase 1, steps B/C — install a runtime-parsed ELF module ───
+//
+// `install_module` takes a compile-time-const `ModuleDescriptor` -- the
+// shape all 23 builtins use. A module loaded from bytes at runtime has no
+// natural `'static` home for its `segments`/`image_bytes` fields, both of
+// which `ModuleDescriptor` requires as `&'static`. These pools are small,
+// fixed-size, append-only (same "definite upper bound, linear scan" style
+// as `MAX_NODES` elsewhere in this codebase) -- real, documented limits,
+// not placeholders: entries are never reclaimed even after a module
+// unloads, so a production-scale version would need refcounted
+// reclamation, not attempted here.
+
+const MAX_LOADED_MODULES: usize = 8;
+const MAX_LOADED_IMAGE_BYTES: usize = 16 * 1024;
+
+#[derive(Clone, Copy)]
+struct SegmentPoolSlot {
+    used: bool,
+    count: usize,
+    segments: [ModuleImageSegment; gos_loader::gosmod::MAX_LOAD_SEGMENTS],
+}
+
+impl SegmentPoolSlot {
+    const EMPTY: Self = Self {
+        used: false,
+        count: 0,
+        segments: [ModuleImageSegment::EMPTY; gos_loader::gosmod::MAX_LOAD_SEGMENTS],
+    };
+}
+
+static SEGMENT_POOL: Mutex<[SegmentPoolSlot; MAX_LOADED_MODULES]> =
+    Mutex::new([SegmentPoolSlot::EMPTY; MAX_LOADED_MODULES]);
+
+#[derive(Clone, Copy)]
+struct ImageBytesSlot {
+    used: bool,
+    len: usize,
+    bytes: [u8; MAX_LOADED_IMAGE_BYTES],
+}
+
+impl ImageBytesSlot {
+    const EMPTY: Self = Self {
+        used: false,
+        len: 0,
+        bytes: [0u8; MAX_LOADED_IMAGE_BYTES],
+    };
+}
+
+static IMAGE_BYTES_POOL: Mutex<[ImageBytesSlot; MAX_LOADED_MODULES]> =
+    Mutex::new([ImageBytesSlot::EMPTY; MAX_LOADED_MODULES]);
+
+/// Copy `segs` into an empty pool slot and return a `'static` view of it,
+/// suitable for `ModuleDescriptor.segments`.
+///
+/// The returned reference's `'static` lifetime is sound because pool
+/// slots are append-only: once a slot is claimed and written here, no
+/// other code ever writes to it again (unload doesn't clear `used`), so
+/// an unguarded shared reference to it afterward can't observe a torn
+/// write or race with a mutation that will never happen.
+fn lease_segment_slot(segs: &[ModuleImageSegment]) -> Result<&'static [ModuleImageSegment], &'static str> {
+    if segs.len() > gos_loader::gosmod::MAX_LOAD_SEGMENTS {
+        return Err("too many segments for the pool's per-slot capacity");
+    }
+    let mut pool = SEGMENT_POOL.lock();
+    for slot in pool.iter_mut() {
+        if !slot.used {
+            slot.used = true;
+            slot.count = segs.len();
+            slot.segments[..segs.len()].copy_from_slice(segs);
+            let ptr = slot.segments.as_ptr();
+            let len = slot.count;
+            // SAFETY: see this function's own doc comment -- `slot` is
+            // never written again after this point.
+            return Ok(unsafe { core::slice::from_raw_parts(ptr, len) });
+        }
+    }
+    Err("segment pool full")
+}
+
+/// Copy `bytes` into an empty pool slot and return a `'static` view of
+/// it, suitable for `ModuleDescriptor.image_bytes`. Same append-only
+/// soundness argument as `lease_segment_slot`.
+fn lease_image_bytes_slot(bytes: &[u8]) -> Result<&'static [u8], &'static str> {
+    if bytes.len() > MAX_LOADED_IMAGE_BYTES {
+        return Err("module image too large for the pool's per-slot capacity");
+    }
+    let mut pool = IMAGE_BYTES_POOL.lock();
+    for slot in pool.iter_mut() {
+        if !slot.used {
+            slot.used = true;
+            slot.len = bytes.len();
+            slot.bytes[..bytes.len()].copy_from_slice(bytes);
+            let ptr = slot.bytes.as_ptr();
+            let len = slot.len;
+            // SAFETY: see lease_segment_slot's doc comment -- identical
+            // append-only argument.
+            return Ok(unsafe { core::slice::from_raw_parts(ptr, len) });
+        }
+    }
+    Err("image bytes pool full")
+}
+
+fn load_segment_to_image_segment(seg: &gos_loader::elf::LoadSegment) -> ModuleImageSegment {
+    let (_readable, writable, executable) = seg.perms();
+    // ModuleSegmentKind has no consumer today (verified: only the EMPTY
+    // const and a test fixture reference it) -- this is a reasonable,
+    // non-load-bearing inference from the real permission bits, not a
+    // guess that matters for correctness. map_module_segments uses
+    // seg.perms() directly for actual page protection, not this field.
+    let kind = if executable {
+        ModuleSegmentKind::Text
+    } else if writable {
+        ModuleSegmentKind::Data
+    } else {
+        ModuleSegmentKind::Rodata
+    };
+    ModuleImageSegment {
+        kind,
+        virt_addr: seg.virt_addr,
+        mem_len: seg.mem_len,
+        file_offset: seg.file_offset,
+        file_len: seg.file_len,
+        flags: seg.flags as u64,
+    }
+}
+
+/// ADR-019 §五 Phase 1 — install a module from a raw ELF byte buffer
+/// (an in-memory `.gosmod`, not yet read from a real filesystem -- F.5
+/// is a separate, later phase). Parses and validates the ELF header +
+/// program headers *only* -- deliberately does NOT lay out or apply
+/// relocations here (`gos_loader::gosmod::load_etdyn`'s other job):
+/// relocations are `image_base`-relative, and the real `image_base`
+/// isn't known until `map_module` actually builds this module's domain
+/// (`Supervisor::build_domain`'s `DOMAIN_BASE + (domain_id-1)*STRIDE`
+/// addressing). Doing the full lay-out-and-relocate pass now, against a
+/// placeholder base, would bake in the wrong addresses. `map_module`'s
+/// `Loaded`-format branch (Phase 1 step D) is where `load_etdyn` actually
+/// runs, once the domain -- and therefore the real `image_base` -- exists.
+///
+/// Returns the freshly installed module's handle on success. The raw
+/// ELF bytes and parsed segment metadata are copied into the fixed-size
+/// pools above; `image_bytes` may be dropped/reused by the caller once
+/// this returns.
+pub fn install_loaded_module(image_bytes: &[u8]) -> Result<ModuleHandle, SupervisorError> {
+    let parsed = gos_loader::elf::parse(image_bytes).map_err(|_| SupervisorError::ModuleRejected)?;
+
+    let mut raw_segments = [gos_loader::elf::LoadSegment {
+        virt_addr: 0,
+        mem_len: 0,
+        file_offset: 0,
+        file_len: 0,
+        flags: 0,
+    }; gos_loader::gosmod::MAX_LOAD_SEGMENTS];
+    let mut count = 0usize;
+    let mut overflow = false;
+    parsed.for_each_load_segment(|seg| {
+        if count >= gos_loader::gosmod::MAX_LOAD_SEGMENTS {
+            overflow = true;
+            return;
+        }
+        raw_segments[count] = seg;
+        count += 1;
+    });
+    if overflow {
+        return Err(SupervisorError::ModuleRejected);
+    }
+
+    let mut converted = [ModuleImageSegment::EMPTY; gos_loader::gosmod::MAX_LOAD_SEGMENTS];
+    for i in 0..count {
+        converted[i] = load_segment_to_image_segment(&raw_segments[i]);
+    }
+    let segments = lease_segment_slot(&converted[..count]).map_err(|_| SupervisorError::ModuleRejected)?;
+    let leased_image_bytes = lease_image_bytes_slot(image_bytes).map_err(|_| SupervisorError::ModuleRejected)?;
+
+    let descriptor = ModuleDescriptor {
+        abi_version: MODULE_ABI_VERSION,
+        module_id: ModuleId::from_ascii("MOD.LOADED"),
+        name: "loaded",
+        version: 1,
+        image_format: ModuleImageFormat::ElfShared,
+        fault_policy: ModuleFaultPolicy::Manual,
+        dependencies: &[],
+        permissions: &[],
+        exports: &[],
+        imports: &[],
+        segments,
+        entry: ModuleEntryPoint::Loaded { entry_offset: parsed.entry_offset },
+        signature: None,
+        flags: MODULE_FLAG_USER,
+        image_bytes: leased_image_bytes,
+    };
+    SUPERVISOR.lock().install_descriptor(descriptor)
+}
+
 pub fn install_module(descriptor: ModuleDescriptor) -> Result<ModuleHandle, SupervisorError> {
     SUPERVISOR.lock().install_descriptor(descriptor)
+}
+
+/// ADR-019 §五 Phase 1 step F — the module-layer half of `fork_process`.
+/// `parent_module` must be `Running` with an isolated domain; mints a
+/// second `ModuleRecord` for the SAME `ModuleSource` (same image/segments
+/// -- a forked child runs the same program as its parent, exactly like a
+/// real Unix `fork()` before any `exec()`) and gives it a CoW-cloned
+/// domain instead of a fresh ELF-populated one, via `fork_domain`.
+///
+/// This wires up the MEMORY side of fork() only. The returned handle ends
+/// at `ModuleLifecycle::Mapped` (domain built, no instance), not
+/// `Running` -- deliberately: nothing in this codebase yet saves or
+/// restores a suspended instance's ring3 register context (the
+/// RIP/RSP/general-registers snapshot a real fork() needs to know where
+/// the child should resume), so there is no resume point for a scheduler
+/// to dispatch this handle into yet. Making it schedulable is separate,
+/// larger follow-on scope -- see docs/plans/2026-08-13-phase1-first-real-
+/// process-spec.md section F.
+///
+/// Two installed `ModuleRecord`s now share one `module_id` after this
+/// call. `find_module_by_module_id`-style lookups (e.g. `CycleRule`'s
+/// fault routing) resolve to whichever one is found first -- a real,
+/// pre-existing limitation of the 1-module_id-to-1-record assumption
+/// elsewhere in this file, not something this function's scope covers.
+pub fn fork_module_domain(parent_module: ModuleHandle) -> Result<ModuleHandle, SupervisorError> {
+    let mut guard = SUPERVISOR.lock();
+    let parent_slot = guard.find_module_slot(parent_module)?;
+    if guard.modules[parent_slot].state != ModuleLifecycle::Running
+        || !guard.modules[parent_slot].domain.isolated
+    {
+        return Err(SupervisorError::InvalidState);
+    }
+    let source = guard.modules[parent_slot].source;
+    let parent_domain = guard.modules[parent_slot].domain;
+
+    let child_handle = guard.install_source(source)?;
+    // fork_domain can fail (domain-root allocation, k_vmm::fork_cow_range) --
+    // roll the just-installed child ModuleRecord back out rather than leave
+    // a stray Installed-with-no-domain module sitting in the table, matching
+    // bring_up_module's own "no leaked instance/domain/capabilities on
+    // failure" guarantee elsewhere in this file. Not independently
+    // host-testable today: both create_domain_root's and fork_cow_windows's
+    // host-testing stubs always succeed, so this branch only fires against
+    // a real k_vmm allocation failure (genuine OOM) or a future stub change.
+    match guard.fork_domain(&parent_domain) {
+        Ok(child_domain) => {
+            let child_slot = guard.find_module_slot(child_handle)?;
+            guard.modules[child_slot].domain = child_domain;
+            guard.modules[child_slot].state = ModuleLifecycle::Mapped;
+            Ok(child_handle)
+        }
+        Err(err) => {
+            let _ = guard.uninstall_module(child_handle);
+            Err(err)
+        }
+    }
 }
 
 pub fn realize_boot_modules() -> Result<SupervisorBootReport, SupervisorError> {
@@ -3390,6 +3943,10 @@ pub const MUTATION_GATE_EDGE_NOT_FOUND: u32 = 1003;
 /// J.6 — sub-domain ACL rejected the mutation (e.g., user-class
 /// node tried to Mount a Hardware node).
 pub const MUTATION_GATE_ACL_VIOLATION: u32 = 1004;
+/// ADR-019 §五-6 (`fork`) — the node named as `parent` doesn't exist
+/// (unknown `NodeId`, or one of its cloned edges' targets vanished
+/// between the edge summary read and the clone `AddEdge`).
+pub const MUTATION_GATE_FORK_SOURCE_UNKNOWN: u32 = 1005;
 
 /// Apply a Cypher mutation under the supervisor gate.
 ///
@@ -3475,6 +4032,152 @@ pub fn apply_cypher_mutation(
     gos_runtime::push_audit_envelope(envelope);
 
     Ok(edge_id)
+}
+
+/// Apply a `CypherMutation::CreateNode` under the supervisor gate.
+///
+/// `CreateNode` doesn't fit `apply_cypher_mutation`'s edge-scoped shape --
+/// there's no existing node to gate the owning-module-lifecycle check on,
+/// and the return type is a `NodeId` not an `EdgeId` -- so that function's
+/// own `CreateNode` arm rejects it outright rather than half-fitting it in.
+/// Before this function existed, every caller that needed a fresh node
+/// (`gpm_install_raw`, AI-approved `CreateNode` suggestions in
+/// `k-chat::ai_approve`) dropped straight to `gos_cypher_mut::apply_mutation`
+/// against a bare `RuntimeDispatcher`, which skips the audit envelope
+/// entirely -- a live Parity Invariant gap, not a hypothetical one.
+///
+/// `source` is the same 16-byte attribution as `apply_cypher_mutation`.
+/// Policy over *who* may request a non-Vector node type remains
+/// deliberately out of scope (unchanged behavior from before this fix)
+/// -- see `gos_cypher_mut::CypherMutation::CreateNode`'s own doc comment.
+///
+/// Returns the freshly allocated `NodeId` on success; on failure no
+/// audit envelope is emitted and the runtime node table is untouched.
+pub fn apply_cypher_create_node(
+    node_type: gos_protocol::RuntimeNodeType,
+    entry_policy: gos_protocol::EntryPolicy,
+    executor_id: gos_protocol::ExecutorId,
+    source: [u8; 16],
+) -> Result<gos_protocol::NodeId, gos_cypher_mut::MutationError> {
+    use gos_cypher_mut::CypherMutation;
+
+    let mutation = CypherMutation::CreateNode { node_type, entry_policy, executor_id };
+    let mut dispatcher = gos_runtime::RuntimeDispatcher;
+    let node_id = match gos_cypher_mut::apply_mutation(&mut dispatcher, mutation)? {
+        Some(id) => id,
+        None => {
+            // Unreachable in practice -- apply_mutation's CreateNode arm
+            // always returns Some(NodeId) on success (see its own doc
+            // comment). No panic in kernel code for a "can't happen"
+            // branch; surface it as a gate rejection instead.
+            return Err(gos_cypher_mut::MutationError::DispatcherRejected(
+                MUTATION_GATE_OWNER_UNKNOWN,
+            ));
+        }
+    };
+
+    let audited = gos_cypher_mut::AuditedMutation {
+        mutation,
+        source,
+        tick: gos_runtime::current_tick(),
+    };
+    let envelope = audited.to_envelope();
+    gos_runtime::push_envelope(envelope);
+    gos_runtime::push_audit_envelope(envelope);
+
+    Ok(node_id)
+}
+
+/// ADR-019 §五-6 (`fork`) — clone a process node's capability edges onto
+/// a freshly minted child node.
+///
+/// §二's fork-a selection (2026-08-11) keeps memory outside the graph:
+/// this is the graph half only ("`fork()` = 新 `CreateNode` 铸造子节点 +
+/// 遍历父节点每条 `Use`/`Call` 出边, 对每条边执行... 的 `AddEdge`" --
+/// see the ADR §二). The other half (x86 hardware CoW over the parent's
+/// page tables) is a `k_vmm`-level operation this function doesn't
+/// reach into and does not perform -- a caller wanting full POSIX
+/// `fork()` semantics must pair this with that CoW step itself. What
+/// this alone gives is a new node sharing the parent's capability
+/// edges, with no address space relationship to it.
+///
+/// Every cloned edge goes through the same gate as any other `AddEdge`
+/// (`apply_cypher_mutation`) -- no bulk-clone primitive is invented,
+/// per the ADR's own reasoning ("批量操作在这个门禁模型里没有先例;
+/// 逐条复制的每一步都是已经证明过安全的动作"). A partial clone (some
+/// edges copied, then a later one rejected) is left as-is rather than
+/// rolled back -- the same non-transactional shape every other
+/// multi-step supervisor operation in this file already has (e.g.
+/// `validate_module`/`map_module`/`instantiate_module` are three
+/// separate fallible steps, not one atomic transaction).
+///
+/// `source` is the same 16-byte attribution as `apply_cypher_mutation`/
+/// `apply_cypher_create_node`. Returns the child `NodeId` on success.
+pub fn fork_process(
+    parent: NodeId,
+    source: [u8; 16],
+) -> Result<NodeId, gos_cypher_mut::MutationError> {
+    use gos_cypher_mut::{CypherMutation, MutationError};
+
+    let parent_summary = gos_runtime::node_summary_by_id(parent).ok_or(
+        MutationError::DispatcherRejected(MUTATION_GATE_FORK_SOURCE_UNKNOWN),
+    )?;
+
+    let child = apply_cypher_create_node(
+        parent_summary.node_type,
+        parent_summary.entry_policy,
+        parent_summary.executor_id,
+        source,
+    )?;
+
+    // 64 outbound Use/Call edges is generous headroom for a process fd
+    // table today (23 builtins total, none anywhere near this count) --
+    // matches the buffer size convention every other edge_page_for_node
+    // caller in the tree already uses (k-shell/proc.rs, k-cypher).
+    let mut edges = [GraphEdgeSummary::EMPTY; 64];
+    let (_total, returned) = gos_runtime::edge_page_for_node(parent_summary.vector, 0, &mut edges)
+        .map_err(|_| MutationError::DispatcherRejected(MUTATION_GATE_FORK_SOURCE_UNKNOWN))?;
+
+    for edge in &edges[..returned] {
+        if edge.direction != GraphEdgeDirection::Outbound {
+            continue;
+        }
+        let edge_kind = match edge.edge_type {
+            RuntimeEdgeType::Use => ReceptiveEdgeKind::Use,
+            RuntimeEdgeType::Call => ReceptiveEdgeKind::Call,
+            // Not a capability edge fork() clones (Mount/Depend/Link/
+            // Spawn/Signal/Return/Sync/Stream) -- untouched.
+            _ => continue,
+        };
+        let to = gos_runtime::node_id_for_vec(edge.to_vector).ok_or(
+            MutationError::DispatcherRejected(MUTATION_GATE_FORK_SOURCE_UNKNOWN),
+        )?;
+        apply_cypher_mutation(CypherMutation::AddEdge { from: child, to, edge_kind }, source)?;
+    }
+
+    // ADR-019 §五 Phase 1 step F — best-effort module-domain bridge.
+    // `parent`'s graph node only carries a real `ModuleId` when something
+    // separately bound it via `gos_runtime::bind_native_executor`/
+    // `mark_plugin_loaded` (the old plugin-registration path) with the
+    // SAME id bytes as an installed `ModuleDescriptor` -- a plain
+    // `apply_cypher_create_node` node (like every purely-graph test node,
+    // and most nodes in this codebase today) has `plugin_id ==
+    // PROVISIONAL_PLUGIN_ID` and skips this entirely, exactly as before
+    // this step existed. When it IS a real module, failure here (module
+    // not Running, no isolated domain, module table full, ...) must not
+    // fail the fork itself -- the graph-level fork above already
+    // succeeded and is the primary contract `fork_process` promises;
+    // losing the bonus domain clone just means the child stays a
+    // graph-only node, same as it always was.
+    if let Some(plugin_id) = gos_runtime::plugin_id_for_node(parent) {
+        if plugin_id != gos_runtime::PROVISIONAL_PLUGIN_ID {
+            if let Some(parent_module) = module_handle_for_id(ModuleId(plugin_id.0)) {
+                let _ = fork_module_domain(parent_module);
+            }
+        }
+    }
+
+    Ok(child)
 }
 
 /// J.6 helper — extract (source sub_domain, target sub_domain,
@@ -3578,9 +4281,10 @@ mod tests {
         exports: TEST_EXPORTS,
         imports: &[],
         segments: TEST_SEGMENTS,
-        entry: TEST_ENTRY,
+        entry: ModuleEntryPoint::Native(TEST_ENTRY),
         signature: None,
         flags: 0,
+        image_bytes: &[],
     };
 
     const CONSUMER_DEPS: &[gos_protocol::ModuleDependencySpec] = &[gos_protocol::ModuleDependencySpec {
@@ -3600,9 +4304,10 @@ mod tests {
         exports: &[],
         imports: TEST_IMPORTS,
         segments: TEST_SEGMENTS,
-        entry: ModuleEntry::NONE,
+        entry: ModuleEntryPoint::NONE,
         signature: None,
         flags: 0,
+        image_bytes: &[],
     };
 
     fn reset_counts() {

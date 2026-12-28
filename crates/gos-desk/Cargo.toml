@@ -1,0 +1,12 @@
+[package]
+name = "gos-desk"
+version = "0.1.0"
+edition = "2021"
+description = "The GOS desktop: a scene view with Unity's controls, file and text panels. Draws into plain memory, so hosts can run it."
+
+[dependencies]
+gos-protocol = { path = "../gos-protocol" }
+gos-files = { path = "../gos-files" }
+gos-edit = { path = "../gos-edit" }
+gos-ime = { path = "../gos-ime" }
+libm = "0.2"

@@ -1,0 +1,9 @@
+[package]
+name = "gos-files-harness"
+version = "0.1.0"
+edition = "2021"
+
+[workspace]
+
+[dependencies]
+gos-files = { path = "../../crates/gos-files" }

@@ -35,54 +35,14 @@ pub const NODE_VEC: VectorAddress = gos_protocol::vectors::CORE_PS2;
 
 /// Route key → k_shell::NODE_VEC (ASCII / special keys).
 pub const PS2_ROUTE_SHELL: u8 = 0x00;
-/// Route key → k_ime::NODE_VEC (reserved for IME pre-processing).
+/// Route key → k_ime::NODE_VEC (text for the desktop, before composition).
 pub const PS2_ROUTE_IME: u8 = 0x01;
 
-// ── Global decoded-key ring for in-kernel consumers (the 3D desktop taskbar's
-//    command input). Filled in post::emit (alongside shell routing), drained by
-//    take_key. ─────────────────────────────────────────────────────────────────
-const KEY_RING: usize = 64;
-static KEY_BUF: [core::sync::atomic::AtomicU8; KEY_RING] =
-    [const { core::sync::atomic::AtomicU8::new(0) }; KEY_RING];
-static KEY_HEAD: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
-static KEY_TAIL: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
-
-/// Push a decoded ASCII byte for desktop consumers (in addition to shell routing).
-///
-/// Wraps in a critical section so the IRQ1 post::emit path and the main-loop
-/// inject_byte path cannot both reserve the same KEY_BUF slot.
-pub fn push_key(b: u8) {
-    x86_64::instructions::interrupts::without_interrupts(|| {
-        use core::sync::atomic::Ordering::Relaxed;
-        let h = KEY_HEAD.load(Relaxed);
-        let nh = (h + 1) % KEY_RING;
-        if nh != KEY_TAIL.load(Relaxed) {
-            KEY_BUF[h].store(b, Relaxed);
-            KEY_HEAD.store(nh, Relaxed);
-        }
-    });
-}
-
-/// Drain one decoded key for the desktop, or None if empty.
-pub fn take_key() -> Option<u8> {
-    use core::sync::atomic::Ordering::Relaxed;
-    let t = KEY_TAIL.load(Relaxed);
-    if t == KEY_HEAD.load(Relaxed) {
-        return None;
-    }
-    let b = KEY_BUF[t].load(Relaxed);
-    KEY_TAIL.store((t + 1) % KEY_RING, Relaxed);
-    Some(b)
-}
-
 /// Inject a byte from a synthetic input source (e.g. the B3b host-bridged
-/// viewer over COM3) as if it had arrived via the real PS/2 IRQ path:
-/// push it into the desktop key ring and route it to `k_shell::NODE_VEC`,
-/// mirroring `post::emit`'s `Output::Ascii` branch. Keeps callers (e.g.
-/// `kernel_main`) from hardcoding plugin node vectors or posting signals
-/// directly.
+/// viewer over COM3) as if it had been typed into the shell. Keeps callers
+/// (e.g. `kernel_main`) from hardcoding plugin node vectors or posting
+/// signals directly.
 pub fn inject_byte(b: u8) {
-    push_key(b);
     let _ = gos_runtime::post_signal(
         k_shell::NODE_VEC,
         Signal::Data { from: NODE_VEC.as_u64(), byte: b },
@@ -109,6 +69,7 @@ pub const EXECUTOR_VTABLE: NodeExecutorVTable = NodeExecutorVTable {
 struct Ps2State {
     shell_target: u64,
     keyboard: Keyboard<layouts::Us104Key, ScancodeSet1>,
+    tap: Option<proc::Tap>,
 }
 
 unsafe fn state_mut(ctx: *mut ExecutorContext) -> &'static mut Ps2State {
@@ -137,6 +98,7 @@ unsafe extern "C" fn ps2_on_init(ctx: *mut ExecutorContext) -> ExecStatus {
                     layouts::Us104Key,
                     HandleControl::MapLettersToUnicode,
                 ),
+                tap: None,
             },
         );
     }
@@ -151,9 +113,16 @@ unsafe extern "C" fn ps2_on_event(
     let Some(input) = (unsafe { pre::prepare(event) }) else {
         return ExecStatus::Done;
     };
+    // A dispatch can route only one key.  If more scancodes are waiting, signal
+    // this node again: queue order keeps the keys in order, and the whole
+    // backlog still drains within the current pump.
+    if !gos_hal::i8042::KEYBOARD.is_empty() {
+        let irq = k_pic::InterruptIndex::Keyboard.as_u8();
+        let _ = gos_runtime::post_signal(NODE_VEC, Signal::Interrupt { irq });
+    }
     // ── Main processing: decode scancode through keyboard state machine ────────
     let state = unsafe { state_mut(ctx) };
-    let Some(output) = proc::process(&mut state.keyboard, &input) else {
+    let Some(output) = proc::process(&mut state.keyboard, &mut state.tap, &input) else {
         return ExecStatus::Done;
     };
     // ── Post-processing: route decoded key to shell or IME ────────────────────

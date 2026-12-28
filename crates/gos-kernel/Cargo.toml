@@ -6,7 +6,7 @@ edition = "2021"
 [dependencies]
 gos-protocol = { path = "../gos-protocol" }
 gos-hal = { path = "../gos-hal" }
-gos-runtime = { path = "../gos-runtime" }
+gos-runtime = { path = "../gos-runtime", default-features = false }
 gos-mutation-dispatch = { path = "../gos-mutation-dispatch" }
 gos-ai-bridge = { path = "../gos-ai-bridge" }
 gos-cluster = { path = "../gos-cluster" }
@@ -17,6 +17,7 @@ gos-log = { path = "../gos-log" }
 gos-sign = { path = "../gos-sign" }
 gos-supervisor = { path = "../gos-supervisor" }
 gos-vfs = { path = "../gos-vfs" }
+gos-loader = { path = "../gos-loader" }
 k-panic = { path = "../k-panic" }
 k-serial = { path = "../k-serial" }
 k-vga = { path = "../k-vga" }
@@ -40,11 +41,11 @@ k-virtio-gpu = { path = "../k-virtio-gpu" }
 k-mouse = { path = "../k-mouse" }
 k-chat = { path = "../k-chat" }
 k-nim  = { path = "../k-nim" }
+gos-desk = { path = "../gos-desk" }
+k-desk = { path = "../k-desk" }
 k-fat32 = { path = "../k-fat32" }
 k-fb = { path = "../k-fb" }
-k-rast = { path = "../k-rast" }
 k-assets = { path = "../k-assets" }
-libm = "0.2"
 spin = "0.9"
 # Already a dep (declared above) but kept for grep visibility — the
 # I.3.11 hit-test reads `MOUSE_X` / `MOUSE_Y` / `MOUSE_BUTTONS`
@@ -63,3 +64,7 @@ spin = "0.9"
 # has no meaning without the `bootimage` tool.
 bootloader_api = "=0.11.9"
 x86_64 = "0.14"
+
+[features]
+# Graph metrics and their shell commands; off by default to keep the kernel small.
+analytics = ["k-shell/analytics"]

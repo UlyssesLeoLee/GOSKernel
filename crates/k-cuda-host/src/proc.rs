@@ -69,7 +69,7 @@ pub unsafe fn process(ctx: *mut ExecutorContext, input: Input) -> Option<Output>
             append_capture_byte(state, byte);
             ExecStatus::Done
         }
-        Signal::Call { .. } | Signal::Interrupt { .. } | Signal::Terminate => ExecStatus::Done,
+        Signal::Call { .. } | Signal::Interrupt { .. } | Signal::Terminate | Signal::Posix { .. } => ExecStatus::Done,
     };
 
     Some(Output { status })

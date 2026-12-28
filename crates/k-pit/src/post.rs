@@ -1,12 +1,7 @@
 // ── Post-processing ───────────────────────────────────────────────────────────
-// Responsibility:
-//   1. forward the timer interrupt signal to the Shell node (throttled — see
-//      SHELL_HEARTBEAT_DIVISOR)
-//   2. Phase E.1 — pulse the supervisor scheduler so it can decrement the
-//      currently-dispatching instance's time-slice budget and flip the
-//      preempt flag when the slice runs out.
+// Responsibility: forward the timer interrupt signal to the Shell node,
+// throttled by SHELL_HEARTBEAT_DIVISOR.
 
-use core::sync::atomic::Ordering;
 use gos_protocol::{ExecStatus, Signal};
 
 /// Forward only 1-in-N PIT ticks to the shell. Measured in-VM, each
@@ -23,13 +18,15 @@ use gos_protocol::{ExecStatus, Signal};
 /// healthy rate (measured: ~2.6 FPS -> ~18 FPS in-VM with WHPX).
 const SHELL_HEARTBEAT_DIVISOR: usize = 16;
 
+///
+/// At most one heartbeat is sent per dispatch, however many divisor boundaries
+/// a long frame crossed: replaying missed redraws would only make it longer.
 pub fn emit(output: super::proc::Output) -> ExecStatus {
-    if super::ticks().load(Ordering::Relaxed) % SHELL_HEARTBEAT_DIVISOR == 0 {
+    if output.from / SHELL_HEARTBEAT_DIVISOR != output.to / SHELL_HEARTBEAT_DIVISOR {
         let _ = gos_hal::ngr::post_signal(
             k_shell::NODE_VEC,
             Signal::Interrupt { irq: output.irq },
         );
     }
-    gos_runtime::tick_pulse();
     ExecStatus::Done
 }

@@ -1,0 +1,15 @@
+[package]
+name = "gos-desk-harness"
+version = "0.1.0"
+edition = "2021"
+
+[workspace]
+
+[dependencies]
+gos-files = { path = "../../crates/gos-files" }
+gos-ime = { path = "../../crates/gos-ime" }
+gos-protocol = { path = "../../crates/gos-protocol" }
+gos-desk = { path = "../../crates/gos-desk" }
+
+[profile.dev]
+opt-level = 2

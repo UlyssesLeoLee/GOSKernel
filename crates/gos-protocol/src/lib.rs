@@ -7,6 +7,7 @@
 
 pub mod block;
 pub mod edge_algebra;
+pub mod keys;
 pub use edge_algebra::{Cardinality, EdgeAttrs, EdgeBits, EdgeForm, Region, Subscribe};
 pub mod socket;
 pub mod stem;
@@ -326,6 +327,15 @@ pub enum Signal {
     Data { from: u64, byte: u8 },
     Control { cmd: u8, val: u8 },
     Terminate,
+    /// ADR-019 §四 — a POSIX-style process signal (`number` is one of the
+    /// `SIG*` constants below). Distinct from `Control`: `Control`'s `cmd`
+    /// byte space is an informally-partitioned bus shared by many
+    /// unrelated subsystems (`*_CONTROL_*` constants), while a signal
+    /// number is process-lifecycle state gated by `sigprocmask`/
+    /// `sigaction` (`gos_runtime::post_posix_signal` and friends) --
+    /// conflating the two would let a future `*_CONTROL_*` constant
+    /// collide with a signal number with no compiler check to catch it.
+    Posix { number: u8 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -336,7 +346,79 @@ pub enum KernelSignalKind {
     Interrupt = 0x03,
     Data = 0x04,
     Control = 0x05,
+    Posix = 0x06,
     Terminate = 0xFF,
+}
+
+// ── POSIX signal numbers (ADR-019 §四) ──────────────────────────────────────
+// Standard Linux x86_64 numbering, so a future crates/k-libc's <signal.h>
+// needs no translation table. Only the numbers are defined here; kernel
+// default *actions* beyond SIGKILL/SIGSTOP's unmaskable status are not
+// implemented -- see gos_runtime::post_posix_signal's doc comment.
+pub const SIGHUP: u8 = 1;
+pub const SIGINT: u8 = 2;
+pub const SIGQUIT: u8 = 3;
+pub const SIGILL: u8 = 4;
+pub const SIGTRAP: u8 = 5;
+pub const SIGABRT: u8 = 6;
+pub const SIGBUS: u8 = 7;
+pub const SIGFPE: u8 = 8;
+pub const SIGKILL: u8 = 9;
+pub const SIGUSR1: u8 = 10;
+pub const SIGSEGV: u8 = 11;
+pub const SIGUSR2: u8 = 12;
+pub const SIGPIPE: u8 = 13;
+pub const SIGALRM: u8 = 14;
+pub const SIGTERM: u8 = 15;
+pub const SIGCHLD: u8 = 17;
+pub const SIGCONT: u8 = 18;
+pub const SIGSTOP: u8 = 19;
+pub const SIGTSTP: u8 = 20;
+pub const SIGTTIN: u8 = 21;
+pub const SIGTTOU: u8 = 22;
+pub const SIGURG: u8 = 23;
+pub const SIGXCPU: u8 = 24;
+pub const SIGXFSZ: u8 = 25;
+pub const SIGVTALRM: u8 = 26;
+pub const SIGPROF: u8 = 27;
+pub const SIGWINCH: u8 = 28;
+pub const SIGSYS: u8 = 31;
+
+/// POSIX: SIGKILL and SIGSTOP can never be blocked (`sigprocmask`) or have
+/// their disposition changed (`sigaction`) -- true in every real POSIX
+/// implementation, not a GOSKernel-specific choice.
+pub const fn signal_is_unmaskable(number: u8) -> bool {
+    number == SIGKILL || number == SIGSTOP
+}
+
+/// ADR-019 §四 — a node's registered response to a POSIX signal number.
+/// There is no per-signal handler *function pointer* here: every node
+/// already has exactly one dispatch entry point (`on_event`), so `Catch`
+/// means "let it reach that entry point as `Signal::Posix`", and
+/// `Default` is treated the same way -- GOSKernel does not implement
+/// POSIX's per-signal default *actions* (e.g. SIGTERM's real default is
+/// process termination), since there is no general "terminate an
+/// arbitrary graph process node" primitive yet for a `fork`-produced
+/// child to hook into. Only `Ignore` actually changes delivery: the
+/// signal is silently dropped instead of reaching `on_event`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum SigDisposition {
+    Default = 0,
+    Ignore = 1,
+    Catch = 2,
+}
+
+/// ADR-019 §四 — mirrors POSIX `sigprocmask(2)`'s `how` argument.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum SigProcMaskHow {
+    /// Add `set` to the current mask (block more signals).
+    Block = 0,
+    /// Remove `set` from the current mask (unblock).
+    Unblock = 1,
+    /// Replace the current mask with `set` outright.
+    SetMask = 2,
 }
 
 pub const AI_CONTROL_API_BEGIN: u8 = 0xA0;
@@ -346,6 +428,13 @@ pub const AI_CONTROL_CHAT_COMMIT: u8 = 0xA3;
 pub const CYPHER_CONTROL_QUERY_BEGIN: u8 = 0xA8;
 pub const CYPHER_CONTROL_QUERY_COMMIT: u8 = 0xA9;
 pub const IME_CONTROL_SET_MODE: u8 = 0xB0;
+/// Desktop composition: switch between pinyin and plain letters.  The shell
+/// has its own composition, set with `IME_CONTROL_SET_MODE`.
+pub const IME_CONTROL_DESKTOP_TOGGLE: u8 = 0xB1;
+/// Desktop composition: forget the letters typed so far.
+pub const IME_CONTROL_DESKTOP_CANCEL: u8 = 0xB2;
+/// To `input.focus`: move the keyboard to view `val` (`gos_hal::keys::FOCUS_*`).
+pub const INPUT_CONTROL_FOCUS: u8 = 0xB3;
 pub const IME_MODE_ASCII: u8 = 0x00;
 pub const IME_MODE_ZH_PINYIN: u8 = 0x01;
 pub const INPUT_KEY_PAGE_UP: u8 = 0xF1;
@@ -1359,6 +1448,39 @@ impl ModuleEntry {
     };
 }
 
+/// ADR-019 §五 item 5 — how a module's entry point is invoked, split by
+/// `image_format`.  `ModuleEntry`'s fields are real Rust function
+/// pointers compiled into the kernel binary: correct for
+/// `ModuleImageFormat::Builtin`, but meaningless for a
+/// `ElfReloc`/`ElfShared` image, whose "entry" is a virtual address
+/// inside a *runtime-loaded*, per-domain-isolated image that can only be
+/// reached via a Ring 3 + CR3-switch transition, not a direct call.
+///
+/// No live code path constructs `Loaded` yet — the ring3 dispatch it
+/// names (`Supervisor::enter_loaded_module`) is a documented stub
+/// pending a fresh attempt at the boot hang recorded in the ADR's own
+/// §五 item 5 entry. This type exists so that work can land as "wire the
+/// dispatch" instead of "redesign the descriptor shape" when it resumes.
+#[derive(Clone, Copy)]
+pub enum ModuleEntryPoint {
+    /// Ring 0, direct-call lifecycle callbacks. The only valid shape for
+    /// `ModuleImageFormat::Builtin`.
+    Native(ModuleEntry),
+    /// Ring 3 entry into a loaded ELF image
+    /// (`ModuleImageFormat::ElfReloc`/`ElfShared`). `entry_offset` is
+    /// relative to the domain's `image_base`; the supervisor resolves
+    /// the absolute VA once the domain is mapped and enters it through
+    /// the ring3 trampoline instead of calling it directly. A loaded
+    /// process has one entry point, not separate init/start/stop/
+    /// suspend/resume callbacks (ADR-019's POSIX-process model), so
+    /// there is no `ModuleEntry` payload here.
+    Loaded { entry_offset: u64 },
+}
+
+impl ModuleEntryPoint {
+    pub const NONE: Self = Self::Native(ModuleEntry::NONE);
+}
+
 #[derive(Clone, Copy)]
 pub struct ModuleDescriptor {
     pub abi_version: u32,
@@ -1372,7 +1494,7 @@ pub struct ModuleDescriptor {
     pub exports: &'static [CapabilitySpec],
     pub imports: &'static [ImportSpec],
     pub segments: &'static [ModuleImageSegment],
-    pub entry: ModuleEntry,
+    pub entry: ModuleEntryPoint,
     pub signature: Option<&'static [u8]>,
     /// Bit-packed module attributes.
     ///
@@ -1384,6 +1506,16 @@ pub struct ModuleDescriptor {
     /// (`flags: 0`) reads back as `Privilege::Kernel` — zero source
     /// breakage.
     pub flags: u64,
+    /// ADR-019 §五 Phase 1 — the loaded image bytes `segments` describes
+    /// offsets into (the same buffer `gos_loader::gosmod::load_etdyn`
+    /// wrote), needed later at `map_module` time to populate a domain's
+    /// image window (`k_vmm::map_module_segments`'s own `image_bytes`
+    /// parameter). Empty for every `Builtin` descriptor -- compiled-in
+    /// modules have no runtime image to carry, they ARE the kernel
+    /// binary. New trailing field with a default (`&[]`), so every
+    /// pre-existing descriptor is unaffected (ADR-015 minor-bump
+    /// checklist rule 2).
+    pub image_bytes: &'static [u8],
 }
 
 /// Phase E.3 — execution-level privilege a module's instances run at.
@@ -1452,9 +1584,10 @@ impl ModuleDescriptor {
             exports: &[],
             imports: &[],
             segments: &[],
-            entry: ModuleEntry::NONE,
+            entry: ModuleEntryPoint::NONE,
             signature: None,
             flags: 0,
+            image_bytes: &[],
         }
     }
 }
@@ -1593,6 +1726,7 @@ pub const fn signal_to_packet(signal: Signal) -> KernelSignalPacket {
         Signal::Data { from, byte } => KernelSignalPacket::new(KernelSignalKind::Data, from, byte as u64, 0),
         Signal::Control { cmd, val } => KernelSignalPacket::new(KernelSignalKind::Control, cmd as u64, val as u64, 0),
         Signal::Terminate => KernelSignalPacket::terminate(),
+        Signal::Posix { number } => KernelSignalPacket::new(KernelSignalKind::Posix, number as u64, 0, 0),
     }
 }
 
@@ -1609,6 +1743,7 @@ pub const fn packet_to_signal(packet: KernelSignalPacket) -> Signal {
             cmd: packet.arg0 as u8,
             val: packet.arg1 as u8,
         },
+        x if x == KernelSignalKind::Posix as u8 => Signal::Posix { number: packet.arg0 as u8 },
         _ => Signal::Terminate,
     }
 }

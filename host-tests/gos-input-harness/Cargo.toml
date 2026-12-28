@@ -1,0 +1,11 @@
+[package]
+name = "gos-input-harness"
+version = "0.1.0"
+edition = "2021"
+
+[workspace]
+
+[dependencies]
+gos-hal = { path = "../../crates/gos-hal" }
+gos-protocol = { path = "../../crates/gos-protocol" }
+k-mouse = { path = "../../crates/k-mouse" }

@@ -1,4 +1,6 @@
-# ADR-005: `graph_topo_indices*` 家族 — Snapshot-Release 重构
+# ADR-020: `graph_topo_indices*` 家族 — Snapshot-Release 重构
+
+> 编号说明（2026-12-27）：原编号 ADR-005 与 [`doc/ADR-005-node-mutation.md`](../ADR-005-node-mutation.md) 重复，后者先占用且被代码广泛引用，故本文改为 ADR-020。
 
 | 项目 | 内容 |
 |---|---|

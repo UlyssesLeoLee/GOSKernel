@@ -1,0 +1,95 @@
+name: gos-vm
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  GOS_KERNEL_ELF: ${{ github.workspace }}/target/x86_64-gos-kernel/release/gos-kernel
+  GOS_TEST_KERNEL: ${{ github.workspace }}/target/x86_64-gos-kernel/release/gos-kernel
+
+jobs:
+  launcher:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-latest, windows-latest ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Nightly Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-04-02
+          components: rust-src, llvm-tools-preview
+
+      - name: Build kernel
+        run: cargo build -p gos-kernel --release
+
+      - name: Unit tests
+        working-directory: tools/gos-vm
+        run: cargo test --locked
+
+      - name: Build launcher with embedded kernel
+        working-directory: tools/gos-vm
+        run: cargo build --release --locked --target-dir target
+
+      - name: Boot GOS twice from one new disk
+        if: runner.os == 'Linux'
+        working-directory: tools/gos-vm
+        shell: bash
+        run: |
+          sudo chmod 666 /dev/kvm
+          for boot in 1 2; do
+            ./target/*/release/gos-vm --headless --disk disk.img --until "DESK disk=mounted files=" --timeout 60
+          done
+
+      - name: Boot GOS on KVM
+        if: runner.os == 'Linux'
+        working-directory: tools/gos-vm
+        shell: bash
+        run: |
+          sudo chmod 666 /dev/kvm
+          ./target/*/release/gos-vm --headless --until "LOOP #660 " --timeout 120 --type abcdefghijklmnopqrst --screenshot boot.ppm | tee boot.log
+
+          # 20 keys typed at once are 40 scancodes; every one must arrive, and
+          # the node clock must agree with the interrupt clock.
+          grep -E "CLOCK .* kbd=40 mouse=[0-9]+ dropped=0" boot.log
+          python3 - <<'PY'
+          import re
+          line = re.findall(r"CLOCK .*", open("boot.log").read())[-1]
+          node, irq = map(int, re.search(r"ticks=(\d+)/(\d+)", line).groups())
+          assert irq - node <= 12, f"node clock lags: {line}"
+          raw = open("boot.ppm", "rb").read().split(b"\n", 3)[3]
+          colours = {raw[i:i + 3] for i in range(0, len(raw), 3)}
+          assert len(colours) > 100, f"screen looks blank: {len(colours)} colours"
+          print(len(colours), "colours;", line)
+          PY
+
+      # Hosted Windows runners do not promise the hypervisor feature, so this
+      # reports what happened without failing the job.
+      - name: Try to boot GOS on WHPX (informational)
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        working-directory: tools/gos-vm
+        shell: bash
+        run: |
+          ./target/*/release/gos-vm.exe --headless --until "LOOP #660 " --timeout 120 --type abcdefghijklmnopqrst --screenshot boot.ppm | tee boot.log
+
+      - name: Upload launcher
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: gos-vm-${{ runner.os }}
+          path: |
+            tools/gos-vm/target/*/release/gos-vm
+            tools/gos-vm/target/*/release/gos-vm.exe
+            tools/gos-vm/boot.ppm
+            tools/gos-vm/boot.log

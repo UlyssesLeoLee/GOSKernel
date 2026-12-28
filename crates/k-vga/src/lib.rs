@@ -41,8 +41,6 @@ pub const EXECUTOR_VTABLE: NodeExecutorVTable = NodeExecutorVTable {
 };
 
 const VGA_TEXT_BUFFER_ADDR: usize = 0xB8000;
-const VGA_CURSOR_INDEX: u16 = 0x3D4;
-const VGA_CURSOR_DATA: u16 = 0x3D5;
 const VGA_DAC_WRITE_INDEX: u16 = 0x3C8;
 const VGA_DAC_DATA: u16 = 0x3C9;
 pub const SCREEN_WIDTH: usize = 80;
@@ -147,18 +145,6 @@ fn compose_vga_word(ascii: u8, color: ColorCode) -> u16 {
     (u16::from(color.0) << 8) | u16::from(ascii)
 }
 
-fn update_hw_cursor(row: usize, col: usize) {
-    let pos = (row.min(BUFFER_HEIGHT - 1) * BUFFER_WIDTH + col.min(BUFFER_WIDTH - 1)) as u16;
-    let mut index = Port::<u8>::new(VGA_CURSOR_INDEX);
-    let mut data = Port::<u8>::new(VGA_CURSOR_DATA);
-    unsafe {
-        index.write(0x0F);
-        data.write((pos & 0x00FF) as u8);
-        index.write(0x0E);
-        data.write((pos >> 8) as u8);
-    }
-}
-
 fn apply_theme_palette(theme: u8) {
     let palette = palette_for_theme(theme);
     let mut index = Port::<u8>::new(VGA_DAC_WRITE_INDEX);
@@ -206,19 +192,14 @@ fn render_full(state: &VgaState) {
         render_row(state, row);
         row += 1;
     }
-    update_hw_cursor(
-        usize::from(state.row_position),
-        usize::from(state.column_position),
-    );
 }
 
+// The position is kept in software only.  Mirroring it to the CRTC took four port
+// writes per character, each a VM exit (about 80 ms per shell redraw on WHPX), for
+// a cursor that no graphics mode displays.
 fn set_cursor(state: &mut VgaState, row: usize, col: usize) {
     state.row_position = row.min(BUFFER_HEIGHT - 1) as u8;
     state.column_position = col.min(BUFFER_WIDTH - 1) as u8;
-    update_hw_cursor(
-        usize::from(state.row_position),
-        usize::from(state.column_position),
-    );
 }
 
 fn clear_row(state: &mut VgaState, row: usize) {
@@ -293,10 +274,6 @@ fn new_line(state: &mut VgaState) {
     if usize::from(state.row_position) < bottom {
         state.row_position = state.row_position.saturating_add(1);
         state.column_position = 0;
-        update_hw_cursor(
-            usize::from(state.row_position),
-            usize::from(state.column_position),
-        );
     } else {
         scroll_body(state);
     }
@@ -313,7 +290,6 @@ fn write_byte(state: &mut VgaState, byte: u8) {
                 let col = usize::from(state.column_position);
                 state.cells[cell_index(row, col)] = blank_cell(state.color_code);
                 render_cell(state, row, col);
-                update_hw_cursor(row, col);
             }
         }
         byte => {
@@ -328,10 +304,6 @@ fn write_byte(state: &mut VgaState, byte: u8) {
             };
             render_cell(state, row, col);
             state.column_position = state.column_position.saturating_add(1);
-            update_hw_cursor(
-                usize::from(state.row_position),
-                usize::from(state.column_position.min((BUFFER_WIDTH - 1) as u8)),
-            );
         }
     }
 }

@@ -6,42 +6,16 @@ param(
     [switch]$ValidateOnly
 )
 
-function Stop-StaleGosQemu {
-    $targets = Get-CimInstance Win32_Process |
-        Where-Object {
-            $_.Name -eq "qemu-system-x86_64.exe" -and
-            $_.CommandLine -and
-            (
-                $_.CommandLine -like "*bootimage-gos-kernel.bin*" -or
-                $_.CommandLine -like "*gos-kernel*"
-            )
-        }
+$ErrorActionPreference = "Stop"
+Set-Location $PSScriptRoot
 
-    foreach ($proc in $targets) {
-        Write-Host "[GOS] Stopping stale QEMU process $($proc.ProcessId) holding GOS disk image" -ForegroundColor Yellow
-        Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue
-    }
-}
-
-# 1. Setup Environment
-$QEMU_PATH = "C:\Program Files\qemu"
-if (Test-Path $QEMU_PATH) {
-    if ($env:PATH -notlike "*$QEMU_PATH*") {
-        $env:PATH = "$QEMU_PATH;" + $env:PATH
-        Write-Host "[GOS] QEMU added to PATH" -ForegroundColor Cyan
-    }
-} else {
-    Write-Warning "[GOS] QEMU not found at $QEMU_PATH"
-    exit 1
-}
-
-# 2. Clean if requested
+# 1. Clean if requested
 if ($Clean) {
     Write-Host "[GOS] Full clean rebuild requested..." -ForegroundColor Yellow
     cargo clean 2>$null
 }
 
-# 3. Build and Run
+# 2. Governance
 if (-not $SkipGovernance) {
     Write-Host "[GOS] Verifying graph governance rules..." -ForegroundColor Cyan
     pwsh -File (Join-Path $PSScriptRoot "tools\verify-graph-architecture.ps1")
@@ -56,16 +30,26 @@ if ($ValidateOnly) {
     exit 0
 }
 
-Stop-StaleGosQemu
+# 3. Build the kernel, then boot it with tools/gos-vm on the hypervisor built
+#    into Windows. No QEMU, firmware or disk image is involved.
+#
+# --release: the in-guest desktop is a software rasterizer; the plain `dev`
+# profile draws several times slower and the mouse visibly stutters.
+Write-Host "[GOS] Compiling kernel..." -ForegroundColor Green
+cargo build -p gos-kernel --release
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-Write-Host "[GOS] Compiling Kernel & Launching QEMU..." -ForegroundColor Green
-# --release: the in-guest desktop is a software rasterizer (fbtest.rs draws
-# every pixel of a 1920x1080 framebuffer + z-buffer each frame on the CPU).
-# Measured directly off its own PERF/FBF serial telemetry (see tools/fps_test_whpx.py
-# for the harness pattern) that the plain `dev` profile ran it at ~5.8 FPS
-# (~172ms/frame) -- which surfaces as "鼠标卡顿" (mouse stutter), since the
-# cursor only moves -- in one big jump -- about six times a second. --release
-# lifts that to ~18-19 FPS (~53ms/frame), 3x smoother, for only a ~1s cost on
-# incremental rebuilds (2-3s vs 1-2s; deps are compiled+cached per profile, so
-# the ~65s full dependency build is a one-time hit, not a per-run one).
-cargo run -p gos-kernel --release
+$targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $PSScriptRoot "target" }
+$kernel = Join-Path $targetDir "x86_64-gos-kernel/release/gos-kernel"
+
+Write-Host "[GOS] Launching gos-vm..." -ForegroundColor Green
+Push-Location (Join-Path $PSScriptRoot "tools/gos-vm")
+try {
+    # COM2/COM3 on the ports the chat bridge and gos-vk-viewer expect.
+    cargo run --release -- --kernel $kernel --com2 127.0.0.1:14444 --com3 127.0.0.1:14445
+    $code = $LASTEXITCODE
+}
+finally {
+    Pop-Location
+}
+exit $code

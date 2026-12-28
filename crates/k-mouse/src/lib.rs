@@ -4,6 +4,8 @@ mod pre;
 mod proc;
 mod post;
 
+pub use proc::delta;
+
 // ============================================================
 // GOS KERNEL TOPOLOGY — k-mouse
 // This Cypher script documents the plugin's place in the kernel graph.
@@ -61,6 +63,8 @@ static PACKET_INDEX: AtomicU8 = AtomicU8::new(0);
 static PACKET0: AtomicU8 = AtomicU8::new(0);
 static PACKET1: AtomicU8 = AtomicU8::new(0);
 static PACKET2: AtomicU8 = AtomicU8::new(0);
+/// 4 once the mouse has shown that it has a wheel.
+static PACKET_LEN: AtomicU8 = AtomicU8::new(3);
 static PENDING_DX: AtomicI32 = AtomicI32::new(0);
 static PENDING_DY: AtomicI32 = AtomicI32::new(0);
 static PENDING_BUTTONS: AtomicU8 = AtomicU8::new(0);
@@ -70,11 +74,17 @@ static PENDING_BUTTONS: AtomicU8 = AtomicU8::new(0);
 pub static MOTION_DX: AtomicI32 = AtomicI32::new(0);
 pub static MOTION_DY: AtomicI32 = AtomicI32::new(0);
 pub static MOTION_BTN: AtomicU8 = AtomicU8::new(0);
+static MOTION_WHEEL: AtomicI32 = AtomicI32::new(0);
+
+/// Drain the wheel's notches since the last call, positive away from the user.
+pub fn take_wheel() -> i32 {
+    MOTION_WHEEL.swap(0, core::sync::atomic::Ordering::Relaxed)
+}
 
 /// Drain accumulated pointer motion since the last call: (dx, dy, buttons).
 ///
-/// Wraps in a critical section so IRQ12 cannot split a single PS/2 packet
-/// across two frames (dx from packet N, dy/buttons from packet N+1).
+/// Packets are applied by the node's own dispatch, on the same main loop as the
+/// callers, so a packet cannot be split across two frames.
 pub fn take_motion() -> (i32, i32, u8) {
     x86_64::instructions::interrupts::without_interrupts(|| {
         use core::sync::atomic::Ordering::Relaxed;
@@ -211,6 +221,23 @@ fn init_ps2_mouse() {
 
     mouse_write(0xF6);
     mouse_expect_ack();
+    // These three sample rates in a row are the IntelliMouse knock: a mouse
+    // with a wheel then identifies as 3 and sends a fourth byte.
+    for rate in [200, 100, 80] {
+        mouse_write(0xF3);
+        mouse_expect_ack();
+        mouse_write(rate);
+        mouse_expect_ack();
+    }
+    mouse_write(0xF2);
+    mouse_expect_ack();
+    if data_read() == 3 {
+        PACKET_LEN.store(4, core::sync::atomic::Ordering::Relaxed);
+    }
+    mouse_write(0xF3);
+    mouse_expect_ack();
+    mouse_write(100);
+    mouse_expect_ack();
     mouse_write(0xF4);
     mouse_expect_ack();
 }
@@ -269,7 +296,9 @@ unsafe extern "C" fn mouse_on_init(ctx: *mut ExecutorContext) -> ExecStatus {
         );
     }
 
-    init_ps2_mouse();
+    // The replies to these commands are polled for.  With interrupts on, the
+    // i8042 top half would take them first.
+    x86_64::instructions::interrupts::without_interrupts(init_ps2_mouse);
     let sink = sink_from_ctx(ctx);
     let state = unsafe { state_mut(ctx) };
     push_pointer_state(&sink, state);

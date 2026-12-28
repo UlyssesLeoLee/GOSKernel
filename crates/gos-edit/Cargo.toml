@@ -1,0 +1,7 @@
+[package]
+name = "gos-edit"
+version = "0.1.0"
+edition = "2021"
+description = "Text editing core: buffer, selection, undo, search, highlighting"
+
+[dependencies]

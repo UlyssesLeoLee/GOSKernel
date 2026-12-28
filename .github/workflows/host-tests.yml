@@ -1,0 +1,31 @@
+name: host-tests
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  harnesses:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Nightly Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-04-02
+          components: rust-src, llvm-tools-preview, clippy
+
+      - name: Run every host harness
+        working-directory: xtask
+        run: cargo run -- test
+
+      - name: Kernel and core harnesses build without warnings
+        working-directory: xtask
+        run: cargo run -- lint

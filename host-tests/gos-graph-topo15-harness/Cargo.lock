@@ -23,6 +23,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "gos-graph-analytics"
+version = "0.2.0"
+dependencies = [
+ "gos-protocol",
+]
+
+[[package]]
 name = "gos-graph-topo15-harness"
 version = "0.1.0"
 dependencies = [
@@ -38,6 +45,15 @@ version = "0.1.0"
 dependencies = [
  "gos-protocol",
  "spin",
+]
+
+[[package]]
+name = "gos-loader"
+version = "0.2.0"
+dependencies = [
+ "gos-protocol",
+ "gos-runtime",
+ "gos-vfs",
 ]
 
 [[package]]
@@ -64,6 +80,7 @@ name = "gos-runtime"
 version = "0.2.0"
 dependencies = [
  "gos-cypher-mut",
+ "gos-graph-analytics",
  "gos-journal",
  "gos-protocol",
  "spin",
@@ -82,6 +99,7 @@ name = "gos-supervisor"
 version = "0.2.0"
 dependencies = [
  "gos-cypher-mut",
+ "gos-loader",
  "gos-mutation-dispatch",
  "gos-protocol",
  "gos-rewrite",
@@ -89,6 +107,13 @@ dependencies = [
  "gos-sign",
  "spin",
  "x86_64",
+]
+
+[[package]]
+name = "gos-vfs"
+version = "0.1.0"
+dependencies = [
+ "gos-protocol",
 ]
 
 [[package]]

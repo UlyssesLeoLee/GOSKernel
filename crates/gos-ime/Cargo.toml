@@ -1,0 +1,7 @@
+[package]
+name = "gos-ime"
+version = "0.1.0"
+edition = "2021"
+description = "Input method engine: walks a reading -> word graph; code templates; CJK glyphs"
+
+[dependencies]
