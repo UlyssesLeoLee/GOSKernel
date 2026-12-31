@@ -85,13 +85,12 @@ jobs:
           gcc -O2 -static $source -o apps/hello
           x86_64-w64-mingw32-gcc -O2 $source -o apps/hello.exe
           for program in hello hello.exe; do
-            ./target/*/release/gos-vm --headless --apps apps --run "$program one" --until "[exit " --timeout 60 | tee run.log
+            ./target/*/release/gos-vm --headless --apps apps --run "$program one" --until "[exit 7]" --timeout 60 | tee run.log
             grep -F "arg 1: one" run.log
             grep -F "read: line two 7" run.log
-            grep -F "[exit 7]" run.log
           done
           gcc -O2 -static -march=x86-64-v3 ../../host-tests/gos-compat-harness/programs/avx.c -o apps/avx
-          ./target/*/release/gos-vm --headless --apps apps --run avx --until "[exit " --timeout 60 | tee run.log
+          ./target/*/release/gos-vm --headless --apps apps --run avx --until "[exit 0]" --timeout 60 | tee run.log
           grep -F "threads 1 1" run.log
           grep -F "handler 1 kept 1" run.log
 

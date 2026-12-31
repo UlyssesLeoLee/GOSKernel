@@ -60,8 +60,10 @@ cargo build --release
 `--apps DIR` 换一个文件夹，`--run "程序 参数"` 启动后立即运行，例如：
 
 ```
-cargo run --release -- --headless --apps DIR --run "hello.exe one" --until "[exit " --timeout 60
+cargo run --release -- --headless --apps DIR --run "hello.exe one" --until "[exit 0]" --timeout 60
 ```
+
+程序结束时串口输出 `[exit 退出码]`；退出码不符时，上面的命令会超时并报错。
 
 能运行哪些程序见 [ADR-022](../../doc/03_详细设计/ADR-022-compat-nodes.md)。
 
