@@ -5,6 +5,7 @@ extern crate alloc;
 
 mod builtin_bundle;
 mod clock;
+mod compat_probe;
 mod cow_probe;
 mod fbtest;
 mod loader_probe;
@@ -283,6 +284,11 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
             "real process install-and-run probe: FAIL ({})", reason),
     }
 
+    // ADR-022: a Linux and a Windows program, each in an address space of its
+    // own, say hello through the system calls they know.
+    log!(LogLevel::Info, *b"BOOT\0\0\0\0\0\0\0\0\0\0\0\0",
+        "compat probe: {}", compat_probe::run().map_or_else(|why| why, |()| "PASS"));
+
     // Boot-time sanity check (ADR-019 §五-1): every bracketed native
     // dispatch should have produced a real Cr3::write_raw -- if these two
     // counts ever diverge, the CR3 trampoline is silently short-circuiting
@@ -333,6 +339,8 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     let mut vk_keepalive_tick = vk_last_tick;
     loop {
         let lt0 = unsafe { core::arch::x86_64::_rdtsc() };
+        k_compat::time::set_rate(clock::cycles_per_us());
+        let began = k_compat::time::now();
         let mut report = gos_supervisor::service_system_cycle();
         // A key that the input method composes takes a signal there and back.
         // Several can have been typed since the last frame; do them now.
@@ -353,7 +361,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
         let lt1 = unsafe { core::arch::x86_64::_rdtsc() };
         let tick = gos_runtime::pit_tick_count();
         if tick.wrapping_sub(last_frame_tick) < FRAME_TICKS {
-            wait_for_interrupt();
+            rest(0);
             continue;
         }
         last_frame_tick = tick;
@@ -400,7 +408,26 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
                 ));
             }
         }
-        wait_for_interrupt();
+        rest(k_compat::time::now() - began);
+    }
+}
+
+/// Give the CPU to programs, or sleep if they have nothing to do.  After a
+/// frame that took `ns`, they get as much, however slow drawing is.
+fn rest(ns: u64) {
+    let start = k_compat::time::now();
+    loop {
+        if !k_desk::run_programs() {
+            wait_for_interrupt();
+            break;
+        }
+        if k_compat::time::now() - start >= ns {
+            break;
+        }
+    }
+    let output = k_desk::take_output();
+    if !output.is_empty() {
+        raw_serial_print(format_args!("{}", alloc::string::String::from_utf8_lossy(&output)));
     }
 }
 

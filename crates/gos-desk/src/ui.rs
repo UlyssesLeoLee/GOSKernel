@@ -19,7 +19,7 @@ use crate::W;
 pub(crate) const LINE: i32 = 18;
 
 const BAR: i32 = 28;
-const TAB: i32 = 24;
+pub(crate) const TAB: i32 = 24;
 /// Command bar of the plain desktop, and its colours.
 const TASKBAR: i32 = 36;
 const SPACE: u32 = 0x0A0A12;
@@ -30,16 +30,16 @@ const CARD_TEXT: u32 = 0xC0E8FF;
 const CARD_DIM: u32 = 0x5A80A0;
 const CARD_LINE: u32 = 0x3060A0;
 const VIEW: u32 = 0x12141C;
-const PANEL: u32 = 0x22242B;
-const HEAD: u32 = 0x2C2F38;
-const EDGE: u32 = 0x0C0D11;
+pub(crate) const PANEL: u32 = 0x22242B;
+pub(crate) const HEAD: u32 = 0x2C2F38;
+pub(crate) const EDGE: u32 = 0x0C0D11;
 const FIELD: u32 = 0x15171D;
-const TEXT: u32 = 0xC9CED8;
-const DIM: u32 = 0x7C8494;
+pub(crate) const TEXT: u32 = 0xC9CED8;
+pub(crate) const DIM: u32 = 0x7C8494;
 const BRIGHT: u32 = 0xFFFFFF;
-const SELECT: u32 = 0x2C5D87;
+pub(crate) const SELECT: u32 = 0x2C5D87;
 const HOVER: u32 = 0x363A46;
-const ACCENT: u32 = 0x4DA3E0;
+pub(crate) const ACCENT: u32 = 0x4DA3E0;
 const WARN: u32 = 0xE0A84D;
 /// x red, y green, z blue, as in Unity.
 const AXIS: [u32; 3] = [0xE0484F, 0x7CCB4A, 0x4A80E8];
@@ -143,6 +143,8 @@ impl Desk {
         if self.console {
             self.draw_console(c, input.console);
         }
+        self.draw_app(c, input.apps);
+        self.draw_programs(c);
         self.draw_field(c, areas.status);
         self.draw_menu(c);
         self.draw_ime(c, input.ime);
@@ -153,12 +155,12 @@ impl Desk {
         self.draw_cursor(c);
     }
 
-    fn zone(&mut self, r: Rect, hit: Hit) {
+    pub(crate) fn zone(&mut self, r: Rect, hit: Hit) {
         self.zones.push((r, hit));
     }
 
     /// A clickable label; returns the x after it.
-    fn button(&mut self, c: &mut Canvas, x: i32, y: i32, text: &str, hit: Hit, on: bool) -> i32 {
+    pub(crate) fn button(&mut self, c: &mut Canvas, x: i32, y: i32, text: &str, hit: Hit, on: bool) -> i32 {
         let r = Rect::new(x, y, text_width(text) + 16, 20);
         let back = if on { SELECT } else if self.hover == hit { HOVER } else { HEAD };
         c.fill(r, back);
@@ -208,6 +210,7 @@ impl Desk {
             ("复位", Command::ResetView, false),
             ("名称 L", Command::Labels, self.labels[1]),
             ("终端 `", Command::ToggleConsole, self.console),
+            ("程序", Command::Programs, self.apps.list.is_some()),
             ("返回桌面", Command::ToggleEngine, false),
         ] {
             x = self.button(c, x, y, name, Hit::Do(command), on);
@@ -273,6 +276,7 @@ impl Desk {
     fn hint(&self) -> &'static str {
         match self.focus {
             _ if self.is_flying() => "WASD 飞行  Q/E 降升  Shift 加速  滚轮调速",
+            Focus::App => "键盘已连到程序：Ctrl+` 返回桌面",
             Focus::Shell => "键盘已连到终端：Esc 或 ` 返回桌面",
             Focus::Editor => "Ctrl+S 保存  Ctrl+F 查找  Ctrl+/ 注释  Tab 接受模板  Shift 中英",
             Focus::Files => "回车打开  F2 重命名  Del 删除  Ctrl+N 新建  Ctrl+P 搜索",
@@ -324,7 +328,8 @@ impl Desk {
         c.fill(area, 0x141A24);
         c.fill(Rect::new(area.x, area.y, area.w, 2), 0x2A4A6A);
         self.zone(area, Hit::Do(Command::CommandLine));
-        const BUTTONS: [(&str, Command); 4] = [
+        const BUTTONS: [(&str, Command); 5] = [
+            ("Programs", Command::Programs),
             ("Reset", Command::ResetView),
             ("Console", Command::ToggleConsole),
             ("Layout", Command::Layout),
@@ -945,7 +950,7 @@ impl Desk {
     fn draw_field(&mut self, c: &mut Canvas, status: Rect) {
         if let Some(text) = self.command_typed().filter(|_| !self.engine) {
             // Typed straight into the bar.
-            let entry = Rect::new(50, status.y + 4, W as i32 - 50 - 8 - 4 * 98 - 12, 28);
+            let entry = Rect::new(50, status.y + 4, W as i32 - 50 - 8 - 5 * 98 - 12, 28);
             c.clip_to(entry);
             let end = c.text(entry.x - (text_width(text) - entry.w + 12).max(0), status.y + 10, text, 0xD0E8FF);
             if self.ticks / 64 % 2 == 0 {
@@ -1131,7 +1136,7 @@ fn file_icon(c: &mut Canvas, x: i32, y: i32) {
 }
 
 /// The box and block characters of the VGA font.
-fn vga_symbol(c: &mut Canvas, x: i32, y: i32, ch: u8, color: u32) {
+pub(crate) fn vga_symbol(c: &mut Canvas, x: i32, y: i32, ch: u8, color: u32) {
     let (left, right, up, down) = match ch {
         0xC4 | 0xCD => (true, true, false, false),
         0xB3 | 0xBA => (false, false, true, true),
@@ -1169,6 +1174,7 @@ impl Desk {
             Hit::Folder(k) | Hit::Entry(k) => self.store.name(k) == text,
             Hit::SceneNode(i) => self.scene_ref().nodes[i].label == text,
             Hit::MenuItem(i) => self.menu.as_ref().is_some_and(|m| m.items[i].0 == text),
+            Hit::AppWindow(i) => self.apps.window_name(i) == Some(text),
             Hit::Doc(i) => {
                 let doc = &self.docs[i];
                 let mark = if doc.buffer.is_modified() { "*" } else { "" };
@@ -1182,6 +1188,8 @@ impl Desk {
             Hit::Do(Command::ToggleEngine) => text == if self.engine { "返回桌面" } else { "Engine" },
             Hit::Do(Command::EmptyTrash) => text == "清空回收站",
             Hit::Do(Command::ToggleConsole) => text == "终端 `",
+            Hit::Do(Command::Programs) => text == "Programs",
+            Hit::Program(i) => self.programs_shown().is_some_and(|l| l[i] == text),
             _ => false,
         };
         let (r, _) = self.zones.iter().rev().find(|(_, hit)| named(*hit))?;

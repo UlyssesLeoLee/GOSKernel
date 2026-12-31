@@ -50,3 +50,6 @@ pub const SVC_DESK_FOCUS: VectorAddress = VectorAddress::new(6, 11, 1, 0);
 pub const SVC_DESK_FILES: VectorAddress = VectorAddress::new(6, 11, 2, 0);
 pub const SVC_DESK_EDITOR: VectorAddress = VectorAddress::new(6, 11, 3, 0);
 pub const SVC_DESK_DISK: VectorAddress = VectorAddress::new(6, 11, 4, 0);
+pub const SVC_COMPAT_LINUX: VectorAddress = VectorAddress::new(6, 12, 0, 0);
+pub const SVC_COMPAT_WINDOWS: VectorAddress = VectorAddress::new(6, 12, 1, 0);
+pub const SVC_COMPAT_CONSOLE: VectorAddress = VectorAddress::new(6, 12, 2, 0);

@@ -104,6 +104,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "gos-compat"
+version = "0.1.0"
+dependencies = [
+ "gos-protocol",
+ "libm",
+ "spin",
+]
+
+[[package]]
 name = "gos-cypher-mut"
 version = "0.1.0"
 dependencies = [
@@ -115,6 +124,7 @@ dependencies = [
 name = "gos-desk"
 version = "0.1.0"
 dependencies = [
+ "gos-compat",
  "gos-edit",
  "gos-files",
  "gos-ime",
@@ -173,6 +183,7 @@ dependencies = [
  "bootloader_api",
  "gos-ai-bridge",
  "gos-cluster",
+ "gos-compat",
  "gos-cypher-mut",
  "gos-desk",
  "gos-hal",
@@ -189,6 +200,7 @@ dependencies = [
  "k-ai",
  "k-assets",
  "k-chat",
+ "k-compat",
  "k-cpuid",
  "k-cuda-host",
  "k-cypher",
@@ -327,6 +339,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "k-compat"
+version = "0.1.0"
+dependencies = [
+ "gos-compat",
+ "gos-cypher-mut",
+ "gos-hal",
+ "gos-protocol",
+ "gos-runtime",
+ "gos-supervisor",
+ "k-gdt",
+ "k-idt",
+ "k-pmm",
+ "spin",
+ "x86_64",
+]
+
+[[package]]
 name = "k-core"
 version = "0.2.0"
 dependencies = [
@@ -363,6 +392,7 @@ dependencies = [
 name = "k-desk"
 version = "0.2.0"
 dependencies = [
+ "gos-compat",
  "gos-cypher-mut",
  "gos-desk",
  "gos-files",
@@ -370,6 +400,7 @@ dependencies = [
  "gos-protocol",
  "gos-runtime",
  "gos-supervisor",
+ "k-compat",
  "k-heap",
  "k-ime",
  "k-mouse",

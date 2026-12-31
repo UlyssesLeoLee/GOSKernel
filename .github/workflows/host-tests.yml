@@ -21,6 +21,11 @@ jobs:
         with:
           toolchain: nightly-2026-04-02
           components: rust-src, llvm-tools-preview, clippy
+          targets: x86_64-pc-windows-gnu
+
+      # gos-compat-harness runs what these produce in the sandbox.
+      - name: Install compilers for Windows programs
+        run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
 
       - name: Run every host harness
         working-directory: xtask

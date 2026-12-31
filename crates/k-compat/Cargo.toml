@@ -1,0 +1,18 @@
+[package]
+name = "k-compat"
+version = "0.1.0"
+edition = "2021"
+description = "Compatibility nodes: runs Linux and Windows programs in ring 3, each in an address space of its own"
+
+[dependencies]
+gos-compat = { path = "../gos-compat" }
+gos-cypher-mut = { path = "../gos-cypher-mut" }
+gos-hal = { path = "../gos-hal" }
+gos-protocol = { path = "../gos-protocol" }
+gos-runtime = { path = "../gos-runtime", default-features = false }
+gos-supervisor = { path = "../gos-supervisor", default-features = false }
+k-gdt = { path = "../k-gdt" }
+k-idt = { path = "../k-idt" }
+k-pmm = { path = "../k-pmm" }
+spin = "0.9"
+x86_64 = "0.14"

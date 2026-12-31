@@ -77,6 +77,8 @@ pub const FOCUS_SCENE: u8 = 0;
 pub const FOCUS_FILES: u8 = 1;
 pub const FOCUS_EDITOR: u8 = 2;
 pub const FOCUS_SHELL: u8 = 3;
+/// A Linux or Windows program.
+pub const FOCUS_APP: u8 = 4;
 
 pub fn focus() -> u8 {
     FOCUS.load(Relaxed)
