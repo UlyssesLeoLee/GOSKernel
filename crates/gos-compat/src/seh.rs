@@ -474,7 +474,11 @@ pub fn raise_goes_on<S: Space, H: Host<Space = S>>(c: C<S, H>, s: Raise, value: 
     } else {
         value == if s.own { 0 } else { -1 }
     };
-    if resume { install(c, s.context) } else { step(c, s) }
+    if resume {
+        // A context holds only the lower halves.
+        c.regs()?.ymm = s.origin.ymm;
+        install(c, s.context)
+    } else { step(c, s) }
 }
 
 fn unhandled<S: Space, H: Host<Space = S>>(c: C<S, H>, s: &Raise) -> Result<u64> {

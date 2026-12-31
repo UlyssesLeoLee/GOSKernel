@@ -155,7 +155,16 @@ pub fn deliver<S: Space, H: Host<Space = S>>(w: &mut World<S>, h: &mut H, tid: T
     }
 }
 
-const FX: u64 = 512;
+/// Floating-point registers as `xsave` lays them out: 512 bytes of `fxsave`, a
+/// header, the upper halves of ymm.  Then a mark that the kernel ABI wants.
+const FX: u64 = YMM + 256 + 4;
+const HEADER: u64 = 512;
+const YMM: u64 = HEADER + 64;
+/// Description of the above in the unused end of the `fxsave` part.
+const ABOUT: u64 = 464;
+const MARKS: [u32; 2] = [0x4650_5853, 0x4650_5845];
+/// x87, SSE, AVX
+const PARTS: u64 = 7;
 /// Return address, `ucontext`, `siginfo`.
 const CONTEXT: u64 = 8;
 const REGISTERS: u64 = CONTEXT + 40;
@@ -178,6 +187,14 @@ fn enter(mem: &mut Memory<impl Space>, regs: &mut Regs, mask: &mut Mask, signal:
     let fx = top.wrapping_sub(FX) & !63;
     let frame = (fx.wrapping_sub(FRAME) & !15).wrapping_sub(8);
     mem.write(fx, &regs.fx)?;
+    mem.fill(fx + ABOUT, YMM - ABOUT, 0)?;
+    mem.put_u32(fx + ABOUT, MARKS[0])?;
+    mem.put_u32(fx + ABOUT + 4, FX as u32)?;
+    mem.put_u64(fx + ABOUT + 8, PARTS)?;
+    mem.put_u32(fx + ABOUT + 16, FX as u32 - 4)?;
+    mem.put_u64(fx + HEADER, PARTS)?;
+    mem.write(fx + YMM, &regs.ymm)?;
+    mem.put_u32(fx + FX - 4, MARKS[1])?;
     mem.fill(frame, FRAME, 0)?;
     mem.put_u64(frame, action.restorer)?;
     mem.put_u64(frame + CONTEXT + 16, stack)?;
@@ -215,6 +232,10 @@ pub fn leave(mem: &mut Memory<impl Space>, regs: &mut Regs, mask: &mut Mask) -> 
         mem.read(fx, &mut regs.fx)?;
         // Loading reserved MXCSR bits would fault inside the kernel.
         regs.fx[26..28].fill(0);
+        regs.ymm.fill(0);
+        if mem.u32(fx + ABOUT)? == MARKS[0] {
+            mem.read(fx + YMM, &mut regs.ymm)?;
+        }
     }
     mask.blocked = mem.u64(frame + OLD_MASK)?;
     Ok(())

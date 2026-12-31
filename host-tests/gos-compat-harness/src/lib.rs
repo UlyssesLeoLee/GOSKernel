@@ -14,6 +14,11 @@ use std::time::{Duration, Instant};
 use gos_compat::{FileError, Host, Regs, Space, Stat, Trap, World, EXEC, PAGE, READ, TOP, WRITE};
 
 const POOL: usize = 96 << 20;
+/// `NT_X86_XSTATE`
+const X86_XSTATE: u64 = 0x202;
+/// Places in the `xsave` area.
+const HEADER: usize = 512;
+const YMM: usize = 576;
 
 std::arch::global_asm!(".globl gate", "gate:", "syscall", "int3");
 extern "C" {
@@ -74,6 +79,15 @@ impl Child {
         }
     }
 
+    /// Floating-point registers as `xsave` stores them.
+    fn extended(&self) -> Vec<u8> {
+        let mut x = vec![0; 16 << 10];
+        let mut io = libc::iovec { iov_base: x.as_mut_ptr().cast(), iov_len: x.len() };
+        unsafe { check(libc::ptrace(libc::PTRACE_GETREGSET, self.pid, X86_XSTATE, &mut io), "GETREGSET") };
+        x.truncate(io.iov_len);
+        x
+    }
+
     /// Make the child do a system call.
     fn call(&mut self, number: i64, a: [u64; 6]) {
         unsafe {
@@ -132,7 +146,14 @@ impl Child {
             (r.eflags, r.fs_base, r.gs_base, r.orig_rax) = (regs.rflags, regs.fs, regs.gs, u64::MAX);
             (r.cs, r.ss, r.ds, r.es) = (0x33, 0x2B, 0, 0);
             check(libc::ptrace(libc::PTRACE_SETREGS, self.pid, 0, &r), "SETREGS");
-            check(libc::ptrace(libc::PTRACE_SETFPREGS, self.pid, 0, regs.fx.as_ptr()), "SETFPREGS");
+            let mut x = self.extended();
+            x[..464].copy_from_slice(&regs.fx[..464]);
+            if x.len() >= YMM + 256 {
+                x[HEADER] |= 7;
+                x[YMM..YMM + 256].copy_from_slice(&regs.ymm);
+            }
+            let io = libc::iovec { iov_base: x.as_mut_ptr().cast(), iov_len: x.len() };
+            check(libc::ptrace(libc::PTRACE_SETREGSET, self.pid, X86_XSTATE, &io), "SETREGSET");
             let signal = loop {
                 check(libc::ptrace(libc::PTRACE_SYSEMU, self.pid, 0, 0), "SYSEMU");
                 match self.stop_signal(Duration::from_millis(10)) {
@@ -144,7 +165,13 @@ impl Child {
             macro_rules! take { ($($f:ident)*) => { $(regs.$f = r.$f;)* } }
             each!(take);
             (regs.rflags, regs.fs, regs.gs) = (r.eflags, r.fs_base, r.gs_base);
-            check(libc::ptrace(libc::PTRACE_GETFPREGS, self.pid, 0, regs.fx.as_mut_ptr()), "GETFPREGS");
+            let x = self.extended();
+            regs.fx.copy_from_slice(&x[..512]);
+            regs.ymm.fill(0);
+            // Without its bit in the header the part is all zeros.
+            if x.len() >= YMM + 256 && x[HEADER] & 4 != 0 {
+                regs.ymm.copy_from_slice(&x[YMM..YMM + 256]);
+            }
             let mut info: libc::siginfo_t = std::mem::zeroed();
             libc::ptrace(libc::PTRACE_GETSIGINFO, self.pid, 0, &mut info);
             let fault = |vector, error, address| Trap::Fault { vector, error, address };

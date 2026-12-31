@@ -26,6 +26,8 @@ pub struct Regs {
     pub gs: u64,
     /// As stored by `fxsave64`.
     pub fx: [u8; 512],
+    /// Upper halves of the ymm registers.
+    pub ymm: [u8; 256],
 }
 
 /// Interrupts on, reserved bit set.
@@ -41,6 +43,7 @@ impl Regs {
         Regs {
             rax: 0, rcx: 0, rdx: 0, rbx: 0, rsp, rbp: 0, rsi: 0, rdi: 0, r8: 0, r9: 0, r10: 0, r11: 0, r12: 0, r13: 0,
             r14: 0, r15: 0, rip, rflags: FLAGS, fs: 0, gs: 0, fx,
+            ymm: [0; 256],
         }
     }
 
@@ -54,6 +57,7 @@ impl Regs {
         let at = 160 + 16 * i;
         self.fx[at..at + 8].copy_from_slice(&v.to_le_bytes());
         self.fx[at + 8..at + 16].fill(0);
+        self.ymm[16 * i..16 * i + 16].fill(0);
     }
 }
 

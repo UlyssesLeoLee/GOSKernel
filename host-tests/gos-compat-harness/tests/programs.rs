@@ -106,6 +106,19 @@ fn processes_and_signals_on_linux() {
     assert_eq!(talk(&mut s, "/apps/posix", &["k"]).0, 0);
 }
 
+#[test]
+fn avx_registers_belong_to_each_thread() {
+    if !std::arch::is_x86_feature_detected!("avx2") {
+        return;
+    }
+    for (out, compiler) in [("avx", "gcc"), ("avx.exe", "x86_64-w64-mingw32-gcc")] {
+        let Some(file) = build("avx.c", out, &format!("{compiler} -O2 -static -march=x86-64-v3")) else { return };
+        let (code, output) = sandbox(&[&file]).run(&format!("/apps/{out}"));
+        assert_has(&output, &["avx 1 avx2 1", "threads 1 1", "handler 1 kept 1"]);
+        assert_eq!(code, 0);
+    }
+}
+
 /// The kernel does this when the program's edge to the files goes away.
 #[test]
 fn files_can_be_taken_away_while_a_program_runs() {

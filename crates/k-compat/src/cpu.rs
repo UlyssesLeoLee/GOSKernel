@@ -7,7 +7,7 @@
 
 use core::arch::naked_asm;
 use core::mem::offset_of;
-use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 use gos_compat::{Regs, Trap, TOP};
 use x86_64::registers::control::{Cr4, Cr4Flags};
@@ -24,6 +24,9 @@ static SPARE: AtomicU64 = AtomicU64::new(0);
 /// Why it stopped: vector, error code, address.
 static WHY: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 
+/// Programs may use AVX.
+static AVX: AtomicBool = AtomicBool::new(false);
+
 const SYSCALL: u64 = 0x100;
 const FS_BASE: u32 = 0xC000_0100;
 const GS_BASE: u32 = 0xC000_0101;
@@ -38,13 +41,22 @@ const MXCSR: usize = 24;
 
 /// Call once, after the interrupt table is up.
 pub fn init() {
-    // Registers that `fxsave` does not store must stay out of reach, and so must
+    // Registers that `run` does not store must stay out of reach, and so must
     // instructions that change the segment bases unseen.
-    // SAFETY: the kernel uses none of these.
+    // SAFETY: the kernel uses none of these, and XCR0 gets only parts that the
+    // CPU has.
     unsafe {
+        const XSAVE_AND_AVX: u32 = 1 << 26 | 1 << 28;
+        let avx = core::arch::x86_64::__cpuid(1).ecx & XSAVE_AND_AVX == XSAVE_AND_AVX;
         let mut cr4 = Cr4::read();
-        cr4.remove(Cr4Flags::OSXSAVE | Cr4Flags::FSGSBASE);
+        cr4.remove(Cr4Flags::FSGSBASE);
+        cr4.set(Cr4Flags::OSXSAVE, avx);
         Cr4::write(cr4);
+        if avx {
+            // x87, SSE and AVX; not AVX-512.
+            core::arch::asm!("xsetbv", in("ecx") 0, in("eax") 7, in("edx") 0, options(nostack, preserves_flags));
+        }
+        AVX.store(avx, Relaxed);
     }
     k_idt::set_user_trap(trapped);
 }
@@ -66,7 +78,16 @@ pub fn run(regs: &mut Regs, space: &PageSpace) -> Trap {
         core::arch::asm!("mov fs, {0:x}", "mov gs, {0:x}", in(reg) 0, options(nostack, preserves_flags));
         Msr::new(FS_BASE).write(base(regs.fs));
         Msr::new(GS_BASE).write(base(regs.gs));
+        // The kernel has no AVX code, so the upper halves stay as they are from
+        // here to the program and back, whatever interrupts do.
+        let avx = AVX.load(Relaxed);
+        if avx {
+            load_upper(&regs.ymm);
+        }
         enter(regs, space.root(), code, data);
+        if avx {
+            store_upper(&mut regs.ymm);
+        }
     }
     let [vector, error, address] = [0, 1, 2].map(|i| WHY[i].load(Relaxed));
     match vector {
@@ -75,6 +96,63 @@ pub fn run(regs: &mut Regs, space: &PageSpace) -> Trap {
         // Caused by a device, not by the program.
         11 | 13 if error & 1 != 0 => Trap::Interrupt,
         _ => Trap::Fault { vector: vector as u8, error, address },
+    }
+}
+
+/// # Safety
+/// AVX must be enabled.
+unsafe fn load_upper(from: &[u8; 256]) {
+    // SAFETY: reads 256 bytes; the lower halves, which the compiler knows, stay.
+    unsafe {
+        core::arch::asm!(
+            "vinsertf128 ymm0, ymm0, [{0} + 0], 1",
+            "vinsertf128 ymm1, ymm1, [{0} + 16], 1",
+            "vinsertf128 ymm2, ymm2, [{0} + 32], 1",
+            "vinsertf128 ymm3, ymm3, [{0} + 48], 1",
+            "vinsertf128 ymm4, ymm4, [{0} + 64], 1",
+            "vinsertf128 ymm5, ymm5, [{0} + 80], 1",
+            "vinsertf128 ymm6, ymm6, [{0} + 96], 1",
+            "vinsertf128 ymm7, ymm7, [{0} + 112], 1",
+            "vinsertf128 ymm8, ymm8, [{0} + 128], 1",
+            "vinsertf128 ymm9, ymm9, [{0} + 144], 1",
+            "vinsertf128 ymm10, ymm10, [{0} + 160], 1",
+            "vinsertf128 ymm11, ymm11, [{0} + 176], 1",
+            "vinsertf128 ymm12, ymm12, [{0} + 192], 1",
+            "vinsertf128 ymm13, ymm13, [{0} + 208], 1",
+            "vinsertf128 ymm14, ymm14, [{0} + 224], 1",
+            "vinsertf128 ymm15, ymm15, [{0} + 240], 1",
+            in(reg) from.as_ptr(), options(nostack, readonly, preserves_flags),
+        );
+    }
+}
+
+/// Leaves nothing behind in the registers.
+///
+/// # Safety
+/// AVX must be enabled.
+unsafe fn store_upper(to: &mut [u8; 256]) {
+    // SAFETY: writes 256 bytes; the lower halves stay.
+    unsafe {
+        core::arch::asm!(
+            "vextractf128 [{0} + 0], ymm0, 1",
+            "vextractf128 [{0} + 16], ymm1, 1",
+            "vextractf128 [{0} + 32], ymm2, 1",
+            "vextractf128 [{0} + 48], ymm3, 1",
+            "vextractf128 [{0} + 64], ymm4, 1",
+            "vextractf128 [{0} + 80], ymm5, 1",
+            "vextractf128 [{0} + 96], ymm6, 1",
+            "vextractf128 [{0} + 112], ymm7, 1",
+            "vextractf128 [{0} + 128], ymm8, 1",
+            "vextractf128 [{0} + 144], ymm9, 1",
+            "vextractf128 [{0} + 160], ymm10, 1",
+            "vextractf128 [{0} + 176], ymm11, 1",
+            "vextractf128 [{0} + 192], ymm12, 1",
+            "vextractf128 [{0} + 208], ymm13, 1",
+            "vextractf128 [{0} + 224], ymm14, 1",
+            "vextractf128 [{0} + 240], ymm15, 1",
+            "vzeroupper",
+            in(reg) to.as_mut_ptr(), options(nostack, preserves_flags),
+        );
     }
 }
 

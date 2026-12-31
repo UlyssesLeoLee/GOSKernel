@@ -62,6 +62,7 @@ Windows 程序调用的 DLL 函数由 `gos-compat` 自己实现，不含微软�
 | Linux x86_64 静态链接程序 | 支持。已测 C、Rust、Go 和 busybox（含 shell、管道、vi） |
 | Linux 动态链接程序 | 需要把它的解释器和库放进 `apps/lib` 或 `apps/lib64` |
 | Windows x86_64 命令行程序 | 支持。已测 C、C++（含异常与 DLL）、Rust、Go |
+| 使用 AVX、AVX2 的程序（x86-64-v3） | CPU 有 AVX 时支持；AVX-512 不对程序开放 |
 | 图形界面程序 | 不支持 |
 | 需要网络的程序 | 不支持 |
 | 32 位程序、.NET 程序 | 不支持 |
