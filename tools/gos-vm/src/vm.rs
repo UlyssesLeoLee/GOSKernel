@@ -35,12 +35,13 @@ pub struct Vm {
 pub fn start(
     kernel: &[u8],
     memory: usize,
-    machine: Machine,
+    mut machine: Machine,
     on_stop: impl FnOnce(End) + Send + 'static,
 ) -> Result<Arc<Vm>, String> {
     let ram = Arc::new(Region::new(0, memory));
     let vram = Arc::new(Region::new(VRAM_BASE, VRAM_SIZE));
     let entry = crate::loader::load(kernel, &ram)?;
+    machine.connect(ram.clone());
     let vm = Arc::new(Vm {
         machine: Mutex::new(machine),
         wake: Condvar::new(),

@@ -10,6 +10,7 @@ use gos_files::{Error, NodeKey, NodeKind, Store, ROOT, TRASH};
 use gos_ime::{templates, Engine, Template};
 use gos_protocol::keys::{self, Key, KeyPress, Named, ALT, CTRL, SHIFT};
 
+use crate::apps::{App, Apps};
 use crate::camera::Camera;
 use crate::canvas::Rect;
 use crate::math::{distance_to, v3, V3, AXES};
@@ -69,6 +70,8 @@ pub struct Input<'a> {
     pub ime: &'a Engine,
     /// 80x25 VGA text cells.
     pub console: &'a [u16],
+    /// Started programs, oldest first.
+    pub apps: &'a [App<'a>],
     pub info: Info,
 }
 
@@ -79,6 +82,8 @@ pub enum Focus {
     Files,
     Editor,
     Shell,
+    /// The program whose window is in front.
+    App,
 }
 
 /// Things only the kernel can do.
@@ -89,6 +94,18 @@ pub enum Request {
     CancelIme,
     SaveColors,
     Clipboard(String),
+    /// Look for programs, see [`Desk::set_programs`].
+    FindPrograms,
+    /// A program and its arguments.
+    Run(Vec<String>),
+    /// These name a program's session.
+    AppKey(u32, KeyPress),
+    PasteApp(u32, String),
+    /// Copy the text of its terminal.
+    CopyApp(u32),
+    /// Lines, back into the past positive.
+    ScrollApp(u32, i32),
+    CloseApp(u32),
     PowerOff,
     Reboot,
 }
@@ -117,6 +134,10 @@ pub enum Command {
     Replace,
     Comment,
     ToggleConsole,
+    /// The list of programs.
+    Programs,
+    CloseApp,
+    ShowApps,
     ToggleHierarchy,
     ToggleInspector,
     ToggleProject,
@@ -167,6 +188,12 @@ pub(crate) enum Hit {
     Doc(usize),
     Text,
     ConsoleBody,
+    AppBody,
+    /// Index into the open windows.
+    AppWindow(usize),
+    /// Index into the list of programs.
+    Program(usize),
+    ProgramArea,
     Template(usize),
 }
 
@@ -271,6 +298,7 @@ pub struct Desk {
     pub(crate) inspector: bool,
     pub(crate) project: bool,
     pub(crate) console: bool,
+    pub(crate) apps: Apps,
     /// Names in the scene, on the plain desktop and in the engine layout.
     pub(crate) labels: [bool; 2],
     pub(crate) tool: Tool,
@@ -313,9 +341,9 @@ pub struct Desk {
     pub(crate) info: Info,
     settle: u8,
     last_spin: u64,
-    seen: (u64, u64, u64, (bool, usize, usize, usize, usize)),
+    seen: (u64, u64, u64, u64, (bool, usize, usize, usize, usize)),
     power_warned: bool,
-    requests: Vec<Request>,
+    pub(crate) requests: Vec<Request>,
     /// Keys were pressed since the last frame.
     typed: bool,
 }
@@ -351,6 +379,7 @@ impl Desk {
             inspector: true,
             project: true,
             console: false,
+            apps: Apps::default(),
             labels: [false, true],
             engine: false,
             spin: true,
@@ -418,7 +447,7 @@ impl Desk {
 
     /// Is text being entered, so that the input method applies?
     pub fn text_entry(&self) -> bool {
-        self.field.is_some() || self.typing_in_editor()
+        self.field.is_some() || self.typing_in_editor() || self.focus == Focus::App
     }
 
     fn typing_in_editor(&self) -> bool {
@@ -622,7 +651,7 @@ impl Desk {
         let passed = input.ticks.saturating_sub(self.last_spin).min(30) as f32;
         self.last_spin = input.ticks;
         self.mouse(input);
-        let turning = self.spin && !self.engine && !self.editor_in_view && !self.console;
+        let turning = self.spin && !self.engine && !self.editor_in_view && !self.console && self.app_shown().is_none();
         if turning {
             self.scene().camera.yaw += SPIN_PER_TICK * passed;
         }
@@ -650,10 +679,11 @@ impl Desk {
         self.refresh_offers(input.ime);
 
         // Things that change by themselves.
+        let apps = self.follow_apps(input.apps);
         let console = if self.console { gos_hash(input.console) } else { 0 };
         let blink = if self.text_entry() { input.ticks / 64 } else { 0 };
         let ime = (input.ime.chinese(), input.ime.preedit().0.len(), input.ime.preedit().1.len(), input.ime.pages().0, input.ime.highlighted());
-        let seen = (console, blink, input.clock / 60 + u64::from(self.message().is_some()) * (1 << 40), ime);
+        let seen = (apps, console, blink, input.clock / 60 + u64::from(self.message().is_some()) * (1 << 40), ime);
         busy |= seen != self.seen;
         self.seen = seen;
         if busy {
@@ -675,6 +705,15 @@ impl Desk {
     }
 
     // ── Mouse ────────────────────────────────────────────────────────────
+
+    /// Draw the next frames, whatever else happens.
+    pub(crate) fn settle_soon(&mut self) {
+        self.settle = 3;
+    }
+
+    pub(crate) fn clipboard_text(&self) -> String {
+        self.clipboard.clone()
+    }
 
     fn is(&self, drag: Drag) -> bool {
         self.press.is_some_and(|p| p.drag == drag)
@@ -746,6 +785,12 @@ impl Desk {
                 }
             }
             Hit::Entry(_) | Hit::EntryArea => self.entries_scroll = scroll(self.entries_scroll),
+            Hit::AppBody => {
+                if let Some(session) = self.app_shown() {
+                    self.requests.push(Request::ScrollApp(session, 3 * steps));
+                }
+            }
+            Hit::Program(_) | Hit::ProgramArea => self.scroll_programs(-3 * steps as isize),
             Hit::SceneNode(_) => self.hierarchy_scroll = scroll(self.hierarchy_scroll),
             _ => {}
         }
@@ -757,6 +802,9 @@ impl Desk {
         if self.menu.is_some() && !matches!(hit, Hit::MenuItem(_)) {
             self.menu = None;
             return;
+        }
+        if !matches!(hit, Hit::Program(_) | Hit::ProgramArea | Hit::AppWindow(_) | Hit::Do(Command::Programs)) {
+            self.apps.list = None;
         }
         // Clicking elsewhere leaves a text field, except for the find bar.
         if self.field.as_ref().is_some_and(|f| f.kind != FieldKind::Find) && hit != Hit::Nothing {
@@ -808,6 +856,7 @@ impl Desk {
                 self.select_file(None);
             }
             Hit::ConsoleBody => self.focus = Focus::Shell,
+            Hit::AppBody => self.focus = Focus::App,
             Hit::SceneNode(i) => {
                 self.focus = Focus::Scene;
                 self.select_in_scene(Some(i), extend);
@@ -949,6 +998,8 @@ impl Desk {
                 self.picked_edge = self.scene_ref().pick_edge(self.x, self.y);
             }
             (1, Hit::Do(command)) => self.run(command),
+            (1, Hit::Program(i)) => self.start_listed(i),
+            (1, Hit::AppWindow(i)) => self.window_clicked(i),
             (1, Hit::Tool(tool)) => self.tool = tool,
             (1, Hit::Axis(axis, positive)) => self.scene().camera.snap(axis, positive),
             (1, Hit::MenuItem(i)) => {
@@ -1054,6 +1105,7 @@ impl Desk {
                     items.extend([
                         if self.files_in_view { ("系统图        Tab", SystemGraph) } else { ("文件图        Tab", FileGraph) },
                         ("终端            `", ToggleConsole),
+                        ("程序…", Programs),
                         ("引擎模式  Ctrl+E", ToggleEngine),
                         ("关机", PowerOff),
                     ]);
@@ -1116,6 +1168,8 @@ impl Desk {
             self.run(Command::FileGraph);
         } else if self.system.get(i).is_some_and(|n| n.name.starts_with("editor.")) {
             self.show_editor();
+        } else if self.system.get(i).is_some_and(|n| n.plugin == "K_COMPAT") {
+            self.run(Command::Programs);
         } else {
             self.run(Command::Frame);
         }
@@ -1227,6 +1281,10 @@ impl Desk {
 
     /// Open a file's tab, or switch to it.
     pub fn open_file(&mut self, file: NodeKey) {
+        let data = self.store.read(file).unwrap_or(&[]);
+        if gos_compat::Kind::of(data).is_some() && core::str::from_utf8(data).is_err() {
+            return self.requests.push(Request::Run(vec![self.store.path(file)]));
+        }
         if let Some(i) = self.docs.iter().position(|d| d.file == file) {
             self.doc = i;
             return self.show_editor();
@@ -1476,9 +1534,20 @@ impl Desk {
             }
             C::ToggleConsole => {
                 self.console = !self.console;
+                self.hide_app();
                 self.focus = if self.console { Focus::Shell } else { Focus::Scene };
                 self.field = None;
             }
+            C::Programs => {
+                if self.apps.list.take().is_none() {
+                    self.menu = None;
+                    self.field = None;
+                    self.list_programs();
+                    self.requests.push(Request::FindPrograms);
+                }
+            }
+            C::CloseApp => self.close_app(),
+            C::ShowApps => self.show_apps(),
             C::ToggleEngine => self.set_engine(!self.engine),
             // The panels belong to the engine layout.
             C::ToggleHierarchy | C::ToggleInspector | C::ToggleProject | C::Maximize if !self.engine => {
@@ -1592,13 +1661,18 @@ impl Desk {
                 Some(key) => self.open(key),
                 None => self.say(Error::NotFound.text()),
             },
+            "run" => match gos_compat::words(rest) {
+                words if words.is_empty() => self.run(Command::Programs),
+                words => self.requests.push(Request::Run(words)),
+            },
+            "programs" | "apps" => self.run(Command::Programs),
             "find" => {
                 self.show_files();
                 self.search = rest.into();
                 self.say(format!("找到 {} 项", self.entries().len()));
             }
             "help" => self.say(
-                "命令：open <路径>  find <文字>  files  system  engine  console  layout  reset  color  savecolors  reboot  poweroff",
+                "命令：run <程序> <参数>  open <路径>  find <文字>  files  system  engine  console  layout  reset  color  savecolors  reboot  poweroff",
             ),
             _ => self.say(format!("未知命令 {word}，输入 help 查看")),
         }
@@ -1611,6 +1685,13 @@ impl Desk {
             if press.key == Key::Named(Named::Escape) {
                 self.menu = None;
             }
+            return;
+        }
+        if self.focus == Focus::App && self.field.is_none() {
+            return self.app_key(press);
+        }
+        if self.apps.list.is_some() && press.key == Key::Named(Named::Escape) {
+            self.apps.list = None;
             return;
         }
         if let Some(command) = self.shortcut(press) {
@@ -1679,6 +1760,7 @@ impl Desk {
             Key::Char('4') => ToggleHierarchy,
             Key::Char('5') => ToggleProject,
             Key::Char(' ') => ToggleIme,
+            Key::Char('`') => ShowApps,
             _ => return None,
         })
     }

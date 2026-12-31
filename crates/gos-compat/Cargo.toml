@@ -1,0 +1,10 @@
+[package]
+name = "gos-compat"
+version = "0.1.0"
+edition = "2021"
+description = "Runs Linux and Windows programs in a sandbox: loaders, system calls, Win32 API, terminal"
+
+[dependencies]
+gos-protocol = { path = "../gos-protocol" }
+spin = "0.9"
+libm = "0.2"

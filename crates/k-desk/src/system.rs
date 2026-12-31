@@ -7,15 +7,20 @@ use gos_protocol::{GraphEdgeSummary, GraphNodeSummary, NodeLifecycle, RuntimeEdg
 
 const PAGE: usize = 16;
 
-pub fn snapshot() -> (Vec<SystemNode>, Vec<SystemEdge>) {
+/// `name_of` tells what program a node stands for.
+pub fn snapshot<'a>(name_of: impl Fn(u64) -> Option<&'a str>) -> (Vec<SystemNode>, Vec<SystemEdge>) {
     let mut nodes = Vec::new();
     loop {
         let mut page = [GraphNodeSummary::EMPTY; PAGE];
         let (total, count) = gos_runtime::node_page::<PAGE>(nodes.len(), &mut page);
         nodes.extend(page[..count].iter().map(|n| SystemNode {
             vector: n.vector.as_u64(),
-            name: n.local_node_key.into(),
-            plugin: n.plugin_name.into(),
+            name: match name_of(n.vector.as_u64()) {
+                Some("") => "空闲程序节点".into(),
+                Some(name) => name.into(),
+                None => n.local_node_key.into(),
+            },
+            plugin: if name_of(n.vector.as_u64()).is_some() { "K_COMPAT".into() } else { n.plugin_name.into() },
             kind: kind(n.node_type),
             state: state(n.lifecycle),
             signals: n.signal_count,

@@ -48,6 +48,7 @@ fn view_node(view: u8) -> Option<VectorAddress> {
         keys::FOCUS_FILES => FILES_VEC,
         keys::FOCUS_EDITOR => EDITOR_VEC,
         keys::FOCUS_SHELL => k_shell::NODE_VEC,
+        keys::FOCUS_APP => k_compat::CONSOLE_VEC,
         _ => return None,
     })
 }
@@ -55,7 +56,7 @@ fn view_node(view: u8) -> Option<VectorAddress> {
 /// View at the end of the focus edge.
 pub(crate) fn focused() -> Option<u8> {
     let target = gos_runtime::active_use_target(gos_runtime::node_id_for_vec(FOCUS_VEC)?)?;
-    (keys::FOCUS_SCENE..=keys::FOCUS_SHELL)
+    (keys::FOCUS_SCENE..=keys::FOCUS_APP)
         .find(|&v| view_node(v).and_then(gos_runtime::node_id_for_vec) == Some(target))
 }
 
@@ -116,6 +117,7 @@ pub const DEPENDS_ON: &[PluginId] = &[
     PluginId::from_ascii("K_MOUSE"),
     PluginId::from_ascii("K_IME"),
     PluginId::from_ascii("K_SHELL"),
+    k_compat::PLUGIN_ID,
 ];
 
 const fn node(key: &'static str, node_type: RuntimeNodeType) -> NodeSpec {

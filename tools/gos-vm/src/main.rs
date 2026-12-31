@@ -18,6 +18,7 @@ mod pic;
 mod pit;
 mod ps2;
 mod rtc;
+mod share;
 mod uart;
 mod video;
 mod vm;
@@ -46,6 +47,10 @@ usage: gos-vm [options]
   --disk FILE        disk to keep files on; created if missing (default: the
                      user's GOS folder, see below; none with --headless)
   --no-disk          keep files in memory only
+  --apps DIR         folder with Linux and Windows programs, which GOS can only
+                     read (default: apps in the GOS folder; none with --headless)
+  --run COMMAND      start a program from there, for example --run \"tool.exe -v\";
+                     its output also goes to standard output
   --headless         no window
   --until TEXT       headless: succeed once COM1 prints TEXT
   --timeout SECONDS  headless: fail if still running after this long
@@ -53,8 +58,9 @@ usage: gos-vm [options]
   --screenshot FILE  headless: save the screen as PPM when --until matches
 
 GOS folder: %LOCALAPPDATA%\\GOS on Windows, ~/Library/Application Support/GOS on
-macOS, ~/.local/share/gos elsewhere. It holds disk.img and, for windowed runs,
-the last boot log. The kernel's COM1 output also goes to standard output.
+macOS, ~/.local/share/gos elsewhere. It holds disk.img, the folder apps
+and, for windowed runs, the last boot log. Files dropped on the window are
+copied to apps. The kernel's COM1 output also goes to standard output.
 ";
 
 /// Set GOS_KERNEL_ELF when building to get a single self-contained executable.
@@ -67,6 +73,8 @@ struct Options {
     com3: Option<SocketAddr>,
     disk: Option<PathBuf>,
     no_disk: bool,
+    apps: Option<PathBuf>,
+    run: Option<String>,
     headless: bool,
     until: Option<String>,
     timeout: Option<Duration>,
@@ -82,6 +90,8 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Option<Options>, String> 
         com3: None,
         disk: None,
         no_disk: false,
+        apps: None,
+        run: None,
         headless: cfg!(not(feature = "gui")),
         until: None,
         timeout: None,
@@ -101,6 +111,8 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Option<Options>, String> 
             "--com3" => o.com3 = Some(number(&arg, value()?)?),
             "--disk" => o.disk = Some(value()?.into()),
             "--no-disk" => o.no_disk = true,
+            "--apps" => o.apps = Some(value()?.into()),
+            "--run" => o.run = Some(value()?),
             "--headless" => o.headless = true,
             "--until" => o.until = Some(value()?),
             "--timeout" => o.timeout = Some(Duration::from_secs(number(&arg, value()?)?)),
@@ -126,6 +138,9 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Option<Options>, String> 
     }
     if o.disk.is_some() && o.no_disk {
         return Err("--disk and --no-disk exclude each other".into());
+    }
+    if o.run.is_some() && o.headless && o.apps.is_none() {
+        return Err("--run needs --apps when there is no window".into());
     }
     if o.screenshot.is_some() && o.until.is_none() {
         return Err("--screenshot needs --until".into());
@@ -170,6 +185,16 @@ fn open_disk(o: &Options) -> Result<disk::Ata, String> {
     disk::Ata::new(file).map_err(|e| format!("cannot read the disk: {e}"))
 }
 
+/// The folder of programs, made if it is the default one and missing.
+fn apps_folder(o: &Options) -> Option<PathBuf> {
+    let default = || {
+        let apps = home().filter(|_| !o.headless)?.join("apps");
+        std::fs::create_dir_all(&apps).ok()?;
+        Some(apps)
+    };
+    o.apps.clone().or_else(default)
+}
+
 /// Printed by the kernel once its first frame is on screen.
 const FIRST_FRAME: &str = "LOOP #1 ";
 
@@ -201,6 +226,11 @@ enum Outcome {
 fn run(o: Options) -> Result<End, String> {
     let kernel = kernel_image(o.kernel.as_deref())?;
     let disk = open_disk(&o)?;
+    let apps = apps_folder(&o);
+    let share = match &apps {
+        Some(apps) => share::Share::new(apps, o.run.as_deref().unwrap_or(""))?,
+        None => share::Share::default(),
+    };
     let (outcome, done) = mpsc::channel();
 
     let matched = outcome.clone();
@@ -227,14 +257,14 @@ fn run(o: Options) -> Result<End, String> {
         Some(a) => Uart::tcp(a).map_err(|e| format!("cannot listen on {a}: {e}")),
         None => Ok(Uart::default()),
     };
-    let machine = Machine::new(com1, port(o.com2)?, port(o.com3)?, disk);
+    let machine = Machine::new(com1, port(o.com2)?, port(o.com3)?, disk, share);
     let memory = o.memory_mib << 20;
 
     #[cfg(feature = "gui")]
     if !o.headless {
         let events = gui::event_loop()?;
         let vm = vm::start(&kernel, memory, machine, gui::stopper(&events))?;
-        return gui::run(events, vm);
+        return gui::run(events, vm, apps);
     }
 
     let vm = vm::start(&kernel, memory, machine, move |reason| {
@@ -360,7 +390,7 @@ mod tests {
         let o = args("--headless --until ready --timeout 5 --com3 127.0.0.1:14445").unwrap().unwrap();
         assert_eq!(o.timeout, Some(Duration::from_secs(5)));
         assert_eq!(o.com3.unwrap().port(), 14445);
-        for bad in ["--memory 8", "--memory x", "--kernel", "--bogus", "--headless --screenshot a", "--headless --type é", "--disk a --no-disk"] {
+        for bad in ["--memory 8", "--memory x", "--kernel", "--bogus", "--headless --screenshot a", "--headless --type é", "--disk a --no-disk", "--headless --run x"] {
             assert!(args(bad).is_err(), "{bad}");
         }
         assert!(args("--help").unwrap().is_none());

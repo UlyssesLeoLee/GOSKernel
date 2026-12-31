@@ -93,6 +93,7 @@ const K_AI_ID: PluginId = PluginId::from_ascii("K_AI");
 const K_CHAT_ID: PluginId = PluginId::from_ascii("K_CHAT");
 const K_NIM_ID:  PluginId = PluginId::from_ascii("K_NIM");
 const K_DESK_ID: PluginId = PluginId::from_ascii("K_DESK");
+const K_COMPAT_ID: PluginId = k_compat::PLUGIN_ID;
 const K_VK_ID:   PluginId = PluginId::from_ascii("K_VK");
 
 const NONE_PERMS: &[PermissionSpec] = &[];
@@ -411,7 +412,12 @@ const MOD_DEP_CHAT: &[ModuleDependencySpec] = &[
     ModuleDependencySpec { module_id: module_id(K_VGA_ID), required: true },
     ModuleDependencySpec { module_id: module_id(K_NET_ID), required: false },
 ];
+const MOD_DEP_COMPAT: &[ModuleDependencySpec] = &[
+    ModuleDependencySpec { module_id: module_id(K_HEAP_ID), required: true },
+    ModuleDependencySpec { module_id: module_id(K_IDT_ID), required: true },
+];
 const MOD_DEP_DESK: &[ModuleDependencySpec] = &[
+    ModuleDependencySpec { module_id: module_id(K_COMPAT_ID), required: true },
     ModuleDependencySpec { module_id: module_id(K_HEAP_ID), required: true },
     ModuleDependencySpec { module_id: module_id(K_PS2_ID), required: true },
     ModuleDependencySpec { module_id: module_id(K_MOUSE_ID), required: true },
@@ -473,6 +479,7 @@ const K_AI_NODE_ID: gos_protocol::NodeId = derive_node_id(K_AI_ID, "ai.superviso
 const K_CHAT_NODE_ID: gos_protocol::NodeId = derive_node_id(K_CHAT_ID, "chat.bridge");
 const K_NIM_NODE_ID:  gos_protocol::NodeId = derive_node_id(K_NIM_ID,  "nim.inference");
 const K_DESK_NODE_ID: gos_protocol::NodeId = derive_node_id(K_DESK_ID, "scene.view");
+const K_COMPAT_NODE_ID: gos_protocol::NodeId = derive_node_id(K_COMPAT_ID, "compat.linux");
 const K_VK_NODE_ID:   gos_protocol::NodeId = derive_node_id(K_VK_ID,   "vk.bridge");
 
 const PANIC_NODE_SPECS: &[NodeSpec] = &[NodeSpec {
@@ -962,6 +969,14 @@ const CHAT_NATIVE_NODES: &[NativeNodeBinding] = &[NativeNodeBinding {
     local_node_key: "chat.bridge",
     executor: k_chat::EXECUTOR_VTABLE,
 }];
+const COMPAT_NATIVE_NODES: &[NativeNodeBinding] = &[
+    compat_binding(k_compat::LINUX_VEC, "compat.linux"),
+    compat_binding(k_compat::WINDOWS_VEC, "compat.windows"),
+    compat_binding(k_compat::CONSOLE_VEC, "compat.console"),
+];
+const fn compat_binding(vector: gos_protocol::VectorAddress, local_node_key: &'static str) -> NativeNodeBinding {
+    NativeNodeBinding { vector, local_node_key, executor: k_compat::EXECUTOR_VTABLE }
+}
 const DESK_NATIVE_NODES: &[NativeNodeBinding] = &[
     desk_binding(k_desk::NODE_VEC, "scene.view"),
     desk_binding(k_desk::FOCUS_VEC, "input.focus"),
@@ -1286,7 +1301,7 @@ const fn boot_dep_rule(from: gos_protocol::NodeId, to: gos_protocol::NodeId, lab
     }
 }
 
-pub const BOOT_MANIFEST_RULE_COUNT: usize = 33;
+pub const BOOT_MANIFEST_RULE_COUNT: usize = 36;
 
 static BOOT_MANIFEST_RULES: [RewriteRule; BOOT_MANIFEST_RULE_COUNT] = [
     // PIT depends on PIC
@@ -1326,7 +1341,11 @@ static BOOT_MANIFEST_RULES: [RewriteRule; BOOT_MANIFEST_RULE_COUNT] = [
     // CHAT depends on VGA, NET
     boot_dep_rule(K_CHAT_NODE_ID,   K_VGA_NODE_ID,    *b"dep.CHAT.VGA\0\0\0\0"),
     boot_dep_rule(K_CHAT_NODE_ID,   K_NET_NODE_ID,    *b"dep.CHAT.NET\0\0\0\0"),
-    // DESK depends on HEAP, PS2, MOUSE, IME, SHELL
+    // COMPAT depends on HEAP, IDT
+    boot_dep_rule(K_COMPAT_NODE_ID, K_HEAP_NODE_ID,   *b"dep.CMPT.HEAP\0\0\0"),
+    boot_dep_rule(K_COMPAT_NODE_ID, K_IDT_NODE_ID,    *b"dep.CMPT.IDT\0\0\0\0"),
+    // DESK depends on HEAP, PS2, MOUSE, IME, SHELL, COMPAT
+    boot_dep_rule(K_DESK_NODE_ID,   K_COMPAT_NODE_ID, *b"dep.DESK.CMPT\0\0\0"),
     boot_dep_rule(K_DESK_NODE_ID,   K_HEAP_NODE_ID,   *b"dep.DESK.HEAP\0\0\0"),
     boot_dep_rule(K_DESK_NODE_ID,   K_PS2_NODE_ID,    *b"dep.DESK.PS2\0\0\0\0"),
     boot_dep_rule(K_DESK_NODE_ID,   K_MOUSE_NODE_ID,  *b"dep.DESK.MOUSE\0\0"),
@@ -1388,7 +1407,7 @@ impl BootManifestReport {
     }
 }
 
-const BUILTIN_MODULES: [BuiltinModule; 24] = [
+const BUILTIN_MODULES: [BuiltinModule; 25] = [
     BuiltinModule::Native(NativeModule {
         manifest: PANIC_MANIFEST,
         granted_permissions: NONE_PERMS,
@@ -1528,6 +1547,12 @@ const BUILTIN_MODULES: [BuiltinModule; 24] = [
         register_hook: None,
     }),
     BuiltinModule::Native(NativeModule {
+        manifest: k_compat::PLUGIN_DESCRIPTOR.manifest,
+        granted_permissions: k_compat::PERMS,
+        nodes: COMPAT_NATIVE_NODES,
+        register_hook: None,
+    }),
+    BuiltinModule::Native(NativeModule {
         manifest: k_desk::PLUGIN_DESCRIPTOR.manifest,
         granted_permissions: k_desk::PERMS,
         nodes: DESK_NATIVE_NODES,
@@ -1535,7 +1560,7 @@ const BUILTIN_MODULES: [BuiltinModule; 24] = [
     }),
 ];
 
-const BUILTIN_SUPERVISOR_MODULES: [ModuleDescriptor; 24] = [
+const BUILTIN_SUPERVISOR_MODULES: [ModuleDescriptor; 25] = [
     module_descriptor(
         K_PANIC_ID,
         "K_PANIC",
@@ -1744,6 +1769,15 @@ const BUILTIN_SUPERVISOR_MODULES: [ModuleDescriptor; 24] = [
         VK_PERMS,
         VK_EXPORTS,
         VK_IMPORTS,
+        ModuleFaultPolicy::RestartAlways,
+    ),
+    module_descriptor(
+        K_COMPAT_ID,
+        "K_COMPAT",
+        MOD_DEP_COMPAT,
+        k_compat::PERMS,
+        &[],
+        &[],
         ModuleFaultPolicy::RestartAlways,
     ),
     module_descriptor(

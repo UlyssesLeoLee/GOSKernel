@@ -11,6 +11,8 @@ gos-supervisor = { path = "../gos-supervisor", default-features = false }
 gos-cypher-mut = { path = "../gos-cypher-mut" }
 gos-desk = { path = "../gos-desk" }
 gos-files = { path = "../gos-files" }
+k-compat = { path = "../k-compat" }
+gos-compat = { path = "../gos-compat" }
 k-heap = { path = "../k-heap" }
 k-ime = { path = "../k-ime" }
 k-mouse = { path = "../k-mouse" }

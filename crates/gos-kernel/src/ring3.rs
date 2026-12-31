@@ -88,12 +88,21 @@ pub unsafe fn init() {
     }
 
     // Handler RIP.
-    LStar::write(VirtAddr::new(syscall_entry as *const () as u64));
+    // Programs of the compatibility nodes come first; `k_compat` passes
+    // everything else on to `gos_module_syscall_entry` below.
+    LStar::write(VirtAddr::new(k_compat::cpu::syscall_entry as *const () as u64));
 
     // Mask IF on entry — interrupts stay disabled while we save user
     // state and switch to the kernel stack.  Direction flag is also
     // masked so memcpy / rep movs behave deterministically.
-    SFMask::write(RFlags::INTERRUPT_FLAG | RFlags::DIRECTION_FLAG);
+    // Single stepping must not go on into the kernel.
+    SFMask::write(
+        RFlags::INTERRUPT_FLAG
+            | RFlags::DIRECTION_FLAG
+            | RFlags::TRAP_FLAG
+            | RFlags::NESTED_TASK
+            | RFlags::ALIGNMENT_CHECK,
+    );
 
     // Enable the `syscall` instruction.
     let mut efer = Efer::read();
@@ -123,7 +132,8 @@ pub unsafe fn init() {
 //     reaches the right place.
 
 #[unsafe(naked)]
-extern "C" fn syscall_entry() {
+#[no_mangle]
+extern "C" fn gos_module_syscall_entry() {
     naked_asm!(
         // Save caller-saved registers we may clobber.
         "push rcx",                    // user RIP
@@ -174,7 +184,7 @@ extern "C" fn syscall_entry() {
 /// plugins issuing syscalls, this never runs — but the table is wired
 /// so the first real Ring 3 plugin lands on the right ABI fn.
 ///
-/// Parameter names match what `syscall_entry`'s register shuffle
+/// Parameter names match what `gos_module_syscall_entry`'s register shuffle
 /// actually delivers (see its comment) — `syscall_no` is the raw
 /// `syscall`-instruction RAX value, `arg0..arg4` are args 0-4 of the
 /// Linux-compatible syscall ABI this module's doc comment describes.

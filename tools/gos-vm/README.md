@@ -53,6 +53,18 @@ cargo build --release
 
 同一目录下的 `boot.log` 是最近一次启动的 COM1 日志。`--disk FILE` 换一个磁盘，`--no-disk` 不用磁盘；`--headless` 默认不用磁盘。已有的文件从不格式化。备份就是在 GOS 关机后复制 `disk.img`。
 
+## 运行 Linux 和 Windows 程序
+
+把程序放进上述目录里的 `apps` 文件夹，或直接拖到 GOS 窗口上。然后在桌面点 `Programs` 选择，或按回车输入 `run 程序名 参数`。``Ctrl+` `` 在程序窗口与桌面之间切换。GOS 对这个文件夹只读；程序自己写的文件存在 GOS 的磁盘里。
+
+`--apps DIR` 换一个文件夹，`--run "程序 参数"` 启动后立即运行，例如：
+
+```
+cargo run --release -- --headless --apps DIR --run "hello.exe one" --until "[exit " --timeout 60
+```
+
+能运行哪些程序见 [ADR-022](../../doc/03_详细设计/ADR-022-compat-nodes.md)。
+
 ## 测试
 
 ```
@@ -73,4 +85,4 @@ cargo run --release -- --headless --until "LOOP #60 " --timeout 120
 
 ## 结构
 
-`loader` 解析 ELF、建页表并填写 `BootInfo`；`machine` 把端口访问分发给 `pic`、`pit`、`ps2`、`uart`、`video`、`disk`、`rtc`；`hv/whpx` 与 `hv/kvm` 是两个后端；`vm` 是运行循环；`gui` 是窗口。设备模型不依赖平台，两个后端共用。
+`loader` 解析 ELF、建页表并填写 `BootInfo`；`machine` 把端口访问分发给 `pic`、`pit`、`ps2`、`uart`、`video`、`disk`、`rtc`、`share`（程序文件夹）；`hv/whpx` 与 `hv/kvm` 是两个后端；`vm` 是运行循环；`gui` 是窗口。设备模型不依赖平台，两个后端共用。

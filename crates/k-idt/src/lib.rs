@@ -24,6 +24,7 @@ mod post;
 use core::arch::asm;
 use core::arch::global_asm;
 use core::arch::naked_asm;
+use core::sync::atomic::{AtomicPtr, Ordering};
 
 use x86_64::structures::idt::InterruptDescriptorTable;
 use gos_protocol::{
@@ -178,19 +179,55 @@ pub unsafe extern "C" fn gos_trap_normalizer(frame: *mut TrapFrame) {
 
 // ── Assembly Trampolines ─────────────────────────────────────────────────────
 
-#[repr(C, packed)]
+#[repr(C)]
 pub struct RawStack {
-    r15: u64, r14: u64, r13: u64, r12: u64,
-    r11: u64, r10: u64, r9:  u64, r8:  u64,
-    rdi: u64, rsi: u64, rbp: u64, rbx: u64,
-    rdx: u64, rcx: u64, rax: u64,
-    vector: u64, error_code: u64,
-    rip: u64, cs: u64, rflags: u64, rsp: u64, ss: u64,
+    pub r15: u64, pub r14: u64, pub r13: u64, pub r12: u64,
+    pub r11: u64, pub r10: u64, pub r9:  u64, pub r8:  u64,
+    pub rdi: u64, pub rsi: u64, pub rbp: u64, pub rbx: u64,
+    pub rdx: u64, pub rcx: u64, pub rax: u64,
+    pub vector: u64, pub error_code: u64,
+    pub rip: u64, pub cs: u64, pub rflags: u64, pub rsp: u64, pub ss: u64,
+}
+
+/// Gets registers and `fxsave` area of whatever ring 3 was doing.
+pub type UserTrap = fn(&RawStack, &[u8; 512]);
+
+/// The [`UserTrap`] of whoever runs programs in ring 3, or null.
+static USER_TRAP: AtomicPtr<()> = AtomicPtr::new(core::ptr::null_mut());
+
+/// Offer interrupts and faults from ring 3 to `hook`.  It need not return: then
+/// the interrupt has been acknowledged already.  If it returns, the trap is
+/// handled as usual.
+pub fn set_user_trap(hook: UserTrap) {
+    USER_TRAP.store(hook as *mut (), Ordering::Release);
+}
+
+const FIRST_IRQ: u64 = 32;
+
+fn offer_to_user_trap(raw: &RawStack) {
+    let hook = USER_TRAP.load(Ordering::Acquire);
+    if hook.is_null() {
+        return;
+    }
+    // SAFETY: `set_user_trap` stored it; `irq_common_save` put the fxsave area
+    // right below the registers.
+    let (hook, fx) = unsafe {
+        (core::mem::transmute::<*mut (), UserTrap>(hook), &*core::ptr::from_ref(raw).cast::<[u8; 512]>().sub(1))
+    };
+    hook(raw, fx);
 }
 
 #[no_mangle]
 extern "C" fn rust_trap_handler(raw: *const RawStack) {
     let raw = unsafe { &*raw };
+    let from_user = raw.cs & 3 == 3;
+    if from_user && raw.vector < FIRST_IRQ {
+        offer_to_user_trap(raw);
+    }
+    if !from_user && matches!(raw.vector, 0 | 4..=7 | 16 | 17 | 19) {
+        // Returning would run the same instruction again, for ever.
+        panic!("CPU exception {} at {:#x}", raw.vector, raw.rip);
+    }
     let mut frame = TrapFrame::zeroed(raw.vector, raw.error_code);
     frame.r15 = raw.r15; frame.r14 = raw.r14; frame.r13 = raw.r13; frame.r12 = raw.r12;
     frame.r11 = raw.r11; frame.r10 = raw.r10; frame.r9  = raw.r9;  frame.r8  = raw.r8;
@@ -204,6 +241,9 @@ extern "C" fn rust_trap_handler(raw: *const RawStack) {
     frame.ss = raw.ss;
 
     unsafe { gos_trap_normalizer(&mut frame); }
+    if from_user && raw.vector >= FIRST_IRQ {
+        offer_to_user_trap(raw);
+    }
 }
 
 global_asm!(
@@ -291,7 +331,17 @@ macro_rules! irq_handler {
     };
 }
 
+exc_handler_noerr!(handle_divide_error, 0);
+exc_handler_noerr!(handle_debug, 1);
 exc_handler_noerr!(handle_breakpoint, 3);
+exc_handler_noerr!(handle_overflow, 4);
+exc_handler_noerr!(handle_bound_range, 5);
+exc_handler_noerr!(handle_invalid_opcode, 6);
+exc_handler_noerr!(handle_device_not_available, 7);
+exc_handler_err!(handle_segment_not_present, 11);
+exc_handler_noerr!(handle_x87, 16);
+exc_handler_err!(handle_alignment_check, 17);
+exc_handler_noerr!(handle_simd, 19);
 exc_handler_err!(handle_page_fault, 14);
 exc_handler_err!(handle_general_protection, 13);
 exc_handler_err!(handle_double_fault, 8); // Double fault pushes error code 0
@@ -333,7 +383,20 @@ pub unsafe fn init_idt() {
 
     let mut idt = InterruptDescriptorTable::new();
 
-    idt.breakpoint.set_handler_fn(core::mem::transmute::<*const (), _>(handle_breakpoint as *const ()));
+    // Programs in ring 3 may use `int3`.
+    idt.breakpoint
+        .set_handler_fn(core::mem::transmute::<*const (), _>(handle_breakpoint as *const ()))
+        .set_privilege_level(x86_64::PrivilegeLevel::Ring3);
+    idt.divide_error.set_handler_fn(core::mem::transmute::<*const (), _>(handle_divide_error as *const ()));
+    idt.debug.set_handler_fn(core::mem::transmute::<*const (), _>(handle_debug as *const ()));
+    idt.overflow.set_handler_fn(core::mem::transmute::<*const (), _>(handle_overflow as *const ()));
+    idt.bound_range_exceeded.set_handler_fn(core::mem::transmute::<*const (), _>(handle_bound_range as *const ()));
+    idt.invalid_opcode.set_handler_fn(core::mem::transmute::<*const (), _>(handle_invalid_opcode as *const ()));
+    idt.device_not_available.set_handler_fn(core::mem::transmute::<*const (), _>(handle_device_not_available as *const ()));
+    idt.segment_not_present.set_handler_fn(core::mem::transmute::<*const (), _>(handle_segment_not_present as *const ()));
+    idt.x87_floating_point.set_handler_fn(core::mem::transmute::<*const (), _>(handle_x87 as *const ()));
+    idt.alignment_check.set_handler_fn(core::mem::transmute::<*const (), _>(handle_alignment_check as *const ()));
+    idt.simd_floating_point.set_handler_fn(core::mem::transmute::<*const (), _>(handle_simd as *const ()));
     // Phase B.4.3: route the fault classes that may fire inside a native
     // dispatch onto dedicated IST stacks (allocated in k-gdt) so the
     // handler executes on a known-good stack regardless of the

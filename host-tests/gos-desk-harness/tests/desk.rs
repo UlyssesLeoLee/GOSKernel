@@ -1,7 +1,8 @@
 //! Drives the desktop as a person would.  With `GOS_DESK_SHOTS=<dir>` the
 //! screens are also written there as PPM images.
 
-use gos_desk::{Desk, Focus, Info, Input, Request, SystemEdge, SystemNode, PIXELS};
+use gos_compat::{Kind, Terminal};
+use gos_desk::{App, Desk, Focus, Info, Input, Program, Request, SystemEdge, SystemNode, PIXELS};
 use gos_files::{NodeKind, Store, ROOT, TRASH};
 use gos_ime::Engine;
 use gos_protocol::keys::{self, Key, KeyPress, Named, ALT, CTRL, SHIFT};
@@ -19,6 +20,15 @@ struct User {
     requests: Vec<Request>,
     at: (f32, f32),
     drawn: usize,
+    apps: Vec<Started>,
+}
+
+/// A program as the kernel would run it: an echo.
+struct Started {
+    session: u32,
+    line: Vec<String>,
+    ended: Option<i32>,
+    terminal: Terminal,
 }
 
 const LEFT: u8 = 1;
@@ -55,6 +65,7 @@ impl User {
             requests: vec![],
             at: (640.0, 360.0),
             drawn: 0,
+            apps: vec![],
         };
         user.idle(2);
         user
@@ -63,6 +74,13 @@ impl User {
     fn step(&mut self, dx: f32, dy: f32, wheel: i32, buttons: u8, keys: &[KeyPress]) {
         self.ticks += 2;
         keys.iter().for_each(|&key| self.desk.press(key, self.held));
+        let requests = self.desk.take_requests();
+        self.carry_out(requests);
+        let apps: Vec<App> = self
+            .apps
+            .iter()
+            .map(|a| App { session: a.session, name: a.line[0].rsplit('/').next().unwrap(), ended: a.ended, screen: &a.terminal.screen })
+            .collect();
         let input = Input {
             dx,
             dy,
@@ -73,10 +91,15 @@ impl User {
             clock: CLOCK,
             ime: &self.ime,
             console: &self.console,
+            apps: &apps,
             info: Info { heap: (2 << 20, 8 << 20), disk: Some((120_000, 8 << 20)) },
         };
         let (drew, requests) = self.desk.frame(&input, &mut self.pixels, &mut self.depth);
         self.drawn += usize::from(drew);
+        self.carry_out(requests);
+    }
+
+    fn carry_out(&mut self, requests: Vec<Request>) {
         for request in requests {
             match request {
                 Request::ToggleIme => {
@@ -84,6 +107,29 @@ impl User {
                     self.ime.set_chinese(on);
                 }
                 Request::CancelIme => self.ime.clear(),
+                Request::FindPrograms => {
+                    let program = |path: &str, kind| Program { path: path.into(), kind };
+                    let shared = [program("/apps/calc.exe", Kind::Windows), program("/apps/busybox", Kind::Linux)];
+                    self.desk.set_programs(shared.into());
+                }
+                Request::Run(ref line) => {
+                    let session = self.apps.last().map_or(7, |a| a.session + 1);
+                    let mut terminal = Terminal::new();
+                    terminal.write(format!("{}\r\n", line.join(" ")).as_bytes());
+                    self.apps.push(Started { session, line: line.clone(), ended: None, terminal });
+                    self.desk.show_app(session, &line[0]);
+                }
+                Request::CloseApp(session) => self.apps.retain(|a| a.session != session),
+                Request::AppKey(session, press) => {
+                    if let Some(a) = self.apps.iter_mut().find(|a| a.session == session) {
+                        a.terminal.press(press);
+                    }
+                }
+                Request::PasteApp(session, ref text) => {
+                    if let Some(a) = self.apps.iter_mut().find(|a| a.session == session) {
+                        a.terminal.paste(text);
+                    }
+                }
                 _ => {}
             }
             self.requests.push(request);
@@ -229,6 +275,64 @@ fn starts_without_a_terminal() {
     u.shot("2-console");
     u.named(Named::Escape);
     assert!(u.desk.focus() == Focus::Scene && !u.desk.console_shown());
+}
+
+#[test]
+fn runs_programs_in_windows() {
+    let mut store = sample();
+    store.create_file(ROOT, "tool", &gos_compat::sample::linux(), CLOCK).unwrap();
+    let mut u = User::desktop(store);
+    let at = u.find("Programs");
+    u.click(at, LEFT);
+    u.idle(3);
+    assert_eq!(u.desk.programs_shown().unwrap(), ["/apps/busybox", "/apps/calc.exe", "/tool"]);
+    u.shot("30-programs");
+    let at = u.find("/apps/calc.exe");
+    u.click(at, LEFT);
+    assert!(u.desk.focus() == Focus::App && u.desk.programs_shown().is_none());
+    assert_eq!(u.apps[0].line, ["/apps/calc.exe"]);
+    // Keys belong to the program, also those that mean something to the desktop.
+    u.write("ls /");
+    u.named(Named::Escape);
+    u.ctrl('e');
+    assert!(!u.desk.engine_shown() && u.desk.focus() == Focus::App);
+    assert!(u.apps[0].terminal.screen.text().contains("ls /"));
+    u.shot("31-program");
+    // Leave it running, start another by name, and go back to the first.
+    u.ctrl('`');
+    assert!(u.desk.focus() == Focus::Scene && u.desk.app_shown().is_none() && u.apps.len() == 1);
+    u.named(Named::Enter);
+    u.write("run tool 'a b' c\n");
+    assert_eq!(u.apps[1].line, ["tool", "a b", "c"]);
+    let red = "\x1b[1;31mred\x1b[0m \x1b[44m汉字\x1b[0m ┌──┐ █▒\r\n\u{2502}x\u{2502}";
+    u.apps[1].terminal.write(red.as_bytes());
+    u.shot("32-second");
+    u.apps[1].ended = Some(3);
+    u.idle(2);
+    u.shot("33-ended");
+    u.named(Named::Enter);
+    u.idle(1);
+    assert!(u.apps.len() == 1 && u.desk.focus() == Focus::Scene);
+    // The terminal of the kernel and a program's window replace each other.
+    u.ctrl('`');
+    assert_eq!(u.desk.app_shown(), Some(7));
+    u.ctrl('`');
+    // The list also leads back to a window that is open.
+    let at = u.find("Programs");
+    u.click(at, LEFT);
+    u.idle(3);
+    u.shot("34-open-windows");
+    let at = u.find("calc.exe");
+    u.click(at, LEFT);
+    assert_eq!(u.desk.app_shown(), Some(7));
+    u.press(Key::Char('w'), CTRL | SHIFT);
+    u.idle(2);
+    assert!(u.apps.is_empty() && u.desk.focus() == Focus::Scene);
+    // A program among the files starts instead of being edited.
+    let tool = u.desk.store.resolve("/tool").unwrap();
+    u.desk.open_file(tool);
+    u.idle(1);
+    assert_eq!(u.apps[0].line, ["/tool"]);
 }
 
 /// Nodes that appear later settle inside the rings too, not off the screen.

@@ -75,6 +75,10 @@ On Linux, or for a single self-contained executable, see
 [tools/gos-vm](./tools/gos-vm/README.md). Graph metrics such as `graph pagerank` are
 not in the default kernel; build with `--features analytics` to include them.
 
+GOS can run 64-bit Linux and Windows command-line programs in a sandbox: drop one on
+the window, then press `Programs`. What works and what does not is listed in
+[ADR-022](./doc/03_详细设计/ADR-022-compat-nodes.md).
+
 Run governance checks only:
 
 ```powershell

@@ -12,6 +12,7 @@
 
 extern crate alloc;
 
+mod apps;
 mod camera;
 mod canvas;
 mod desk;
@@ -21,6 +22,7 @@ mod scene;
 mod time;
 mod ui;
 
+pub use apps::{App, Program};
 pub use desk::{Command, Desk, Focus, Info, Input, Request, SystemEdge, SystemNode, CONSOLE_COLS, CONSOLE_ROWS};
 pub use time::date_time;
 

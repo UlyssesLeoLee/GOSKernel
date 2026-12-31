@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::num::NonZeroU32;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -34,7 +35,8 @@ pub fn stopper(events: &EventLoop<GuestStopped>) -> impl FnOnce(End) + Send + 's
 }
 
 /// Returns when the window closes or the guest ends.
-pub fn run(events: EventLoop<GuestStopped>, vm: Arc<Vm>) -> Result<End, String> {
+/// Dropped files go to the folder `apps`.
+pub fn run(events: EventLoop<GuestStopped>, vm: Arc<Vm>, apps: Option<PathBuf>) -> Result<End, String> {
     let window = WindowBuilder::new()
         .with_title(TITLE)
         .with_inner_size(LogicalSize::new(1280, 720))
@@ -64,6 +66,15 @@ pub fn run(events: EventLoop<GuestStopped>, vm: Arc<Vm>) -> Result<End, String> 
             }
             Event::WindowEvent { event, .. } => match event {
                 WindowEvent::CloseRequested => target.exit(),
+                WindowEvent::DroppedFile(path) => {
+                    let name = path.file_name().unwrap_or_default().to_string_lossy();
+                    let done = apps.as_ref().map(|apps| crate::share::add(apps, &path));
+                    window.set_title(&match done {
+                        Some(Ok(())) => format!("GOS - added {name}; click Programs to start it"),
+                        Some(Err(e)) => format!("GOS - cannot copy {name}: {e}"),
+                        None => "GOS - there is no folder for programs".into(),
+                    });
+                }
                 WindowEvent::Focused(false) => input.release(),
                 WindowEvent::KeyboardInput { event, .. } => {
                     if let PhysicalKey::Code(code) = event.physical_key {

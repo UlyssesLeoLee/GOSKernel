@@ -6,6 +6,7 @@ description = "The GOS desktop: a scene view with Unity's controls, file and tex
 
 [dependencies]
 gos-protocol = { path = "../gos-protocol" }
+gos-compat = { path = "../gos-compat" }
 gos-files = { path = "../gos-files" }
 gos-edit = { path = "../gos-edit" }
 gos-ime = { path = "../gos-ime" }

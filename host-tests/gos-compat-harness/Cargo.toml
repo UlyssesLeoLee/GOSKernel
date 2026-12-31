@@ -1,0 +1,16 @@
+[package]
+name = "gos-compat-harness"
+version = "0.1.0"
+edition = "2021"
+
+[workspace]
+
+[dependencies]
+gos-compat = { path = "../../crates/gos-compat" }
+gos-protocol = { path = "../../crates/gos-protocol" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
+[profile.dev]
+opt-level = 2

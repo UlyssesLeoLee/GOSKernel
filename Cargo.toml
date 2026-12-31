@@ -23,6 +23,8 @@ members = [
     "crates/gos-ime",
     "crates/gos-desk",
     "crates/k-desk",
+    "crates/gos-compat",
+    "crates/k-compat",
     "crates/gos-vfs",
     "crates/k-fat32",
     "crates/k-panic",

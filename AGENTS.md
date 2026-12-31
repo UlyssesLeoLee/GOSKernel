@@ -61,6 +61,12 @@ Constraints from those docs that are easy to violate by accident:
   `crates/k-desk` connects them to the graph (ADR-021): `service()` may lock the
   runtime, `frame()` must not. Files are nodes of the `gos-files` graph, not runtime
   nodes, because the runtime holds only 128.
+- `crates/gos-compat` — runs Linux and Windows programs (loaders, system calls, Win32
+  API) as a `no_std` library without hardware; `host-tests/gos-compat-harness` runs real
+  compiled programs in it (`cargo run --example run` for one). `crates/k-compat` adds
+  page tables, ring 3 and the program nodes (ADR-022); `k-desk/src/programs.rs` joins
+  them to files and windows. Programs run only from the main loop, between frames.
+  `gos-vm`'s `share.rs` and `k_compat::share` are the two ends of one port protocol.
 - `crates/k-*` — kernel-tier drivers/services: gdt/idt/pic/pit/ps2/vga/
   serial/cpuid/net/mouse/heap/pmm/vmm, plus shell/chat/ime/cypher/ai/
   vk-host/cuda-host/nim/fat32/panic/core. `k-pit`, `k-ps2`, `k-idt`,
@@ -125,6 +131,10 @@ many interrupts. Therefore:
 - Key presses for the desktop go through one ring, in order; `k_desk` decides where each
   goes only after the previous one took effect. A second path would let keys overtake
   each other whenever a frame is slow.
+- Time for programs comes from the timer ticks; the TSC only divides a tick. A clock
+  that relies on the TSC rate alone breaks where the hypervisor misreports it.
+- A node made by `apply_cypher_create_node` has no executor: bind one, or `Terminate`
+  leaves it "running".
 - A node that counts interrupts uses `take_irq_count`, never its number of dispatches.
 
 ## 4. Empirical verification (QEMU + serial)

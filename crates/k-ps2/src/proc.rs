@@ -35,9 +35,13 @@ pub fn process(
     tap: &mut Option<Tap>,
     input: &super::pre::Input,
 ) -> Option<Output> {
-    let Ok(Some(event)) = keyboard.add_byte(input.scancode) else {
+    let Ok(Some(mut event)) = keyboard.add_byte(input.scancode) else {
         return None;
     };
+    // The library names this key as on ISO boards; the US layout then ignores it.
+    if event.code == KeyCode::Oem7 {
+        event.code = KeyCode::Oem5;
+    }
     let code = event.code;
     let down = event.state != KeyState::Up;
     let held = track(code, down);

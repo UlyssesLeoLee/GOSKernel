@@ -1,12 +1,15 @@
 //! The emulated PC: routes port I/O to devices and collects interrupts.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::disk::Ata;
+use crate::memory::Region;
 use crate::pic::Pic;
 use crate::pit::Pit;
 use crate::ps2::Ps2;
 use crate::rtc::Rtc;
+use crate::share::Share;
 use crate::uart::Uart;
 use crate::video::{Mode, Pci, Vbe};
 
@@ -28,11 +31,12 @@ pub struct Machine {
     com3: Uart,
     disk: Ata,
     rtc: Rtc,
+    share: Share,
     exit: Option<Exit>,
 }
 
 impl Machine {
-    pub fn new(com1: Uart, com2: Uart, com3: Uart, disk: Ata) -> Self {
+    pub fn new(com1: Uart, com2: Uart, com3: Uart, disk: Ata, share: Share) -> Self {
         Machine {
             pic: Pic::new(),
             pit: Pit::new(Instant::now()),
@@ -44,8 +48,14 @@ impl Machine {
             com3,
             disk,
             rtc: Rtc::default(),
+            share,
             exit: None,
         }
+    }
+
+    /// Devices that copy straight to and from guest memory need it.
+    pub fn connect(&mut self, ram: Arc<Region>) {
+        self.share.connect(ram);
     }
 
     pub fn exit(&self) -> Option<Exit> {
@@ -64,6 +74,7 @@ impl Machine {
             0x2F8..=0x2FF => self.com2.read(port & 7) as u32,
             0x3E8..=0x3EF => self.com3.read(port & 7) as u32,
             0x3F8..=0x3FF => self.com1.read(port & 7) as u32,
+            0x5C0..=0x5CB => self.share.read(port),
             0xCF8..=0xCFF => self.pci.read(port, size),
             _ => u32::MAX,
         };
@@ -82,6 +93,7 @@ impl Machine {
             0x2F8..=0x2FF => self.com2.write(port & 7, val as u8),
             0x3E8..=0x3EF => self.com3.write(port & 7, val as u8),
             0x3F8..=0x3FF => self.com1.write(port & 7, val as u8),
+            0x5C0..=0x5CB => self.share.write(port, val),
             // ACPI power management as on a PIIX4: sleep enable, type S5.
             0x604 if val & 0x2000 != 0 => self.exit = Some(Exit::PowerOff),
             0xCF8..=0xCFF => self.pci.write(port, size, val),
@@ -132,7 +144,7 @@ mod tests {
     use super::*;
 
     fn machine() -> Machine {
-        Machine::new(Uart::default(), Uart::default(), Uart::default(), Ata::new(None).unwrap())
+        Machine::new(Uart::default(), Uart::default(), Uart::default(), Ata::new(None).unwrap(), Share::default())
     }
 
     #[test]
@@ -151,6 +163,7 @@ mod tests {
     fn absent_devices_float_high() {
         let mut m = machine();
         assert_eq!(m.io_read(0x1F7, 1), 0xFF, "gos_hal::ata treats this as no disk");
+        assert_eq!(m.io_read(0x5C0, 4), u32::MAX, "no shared folder");
         assert_eq!(m.io_read(0x3C9, 1), 0xFF);
         m.io_write(0xCF8, 4, 0x8000_0000 | 3 << 11);
         assert_eq!(m.io_read(0xCFC, 2), 0xFFFF, "no NIC");

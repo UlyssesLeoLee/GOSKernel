@@ -73,6 +73,24 @@ jobs:
           print(len(colours), "colours;", line)
           PY
 
+      - name: Run a Linux and a Windows program in GOS on KVM
+        if: runner.os == 'Linux'
+        working-directory: tools/gos-vm
+        shell: bash
+        run: |
+          sudo chmod 666 /dev/kvm
+          sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64
+          source=../../host-tests/gos-compat-harness/programs/hello.c
+          mkdir apps
+          gcc -O2 -static $source -o apps/hello
+          x86_64-w64-mingw32-gcc -O2 $source -o apps/hello.exe
+          for program in hello hello.exe; do
+            ./target/*/release/gos-vm --headless --apps apps --run "$program one" --until "[exit " --timeout 60 | tee run.log
+            grep -F "arg 1: one" run.log
+            grep -F "read: line two 7" run.log
+            grep -F "[exit 7]" run.log
+          done
+
       # Hosted Windows runners do not promise the hypervisor feature, so this
       # reports what happened without failing the job.
       - name: Try to boot GOS on WHPX (informational)

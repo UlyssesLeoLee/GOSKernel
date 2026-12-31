@@ -10,6 +10,8 @@
 //! * `files.store -[Mount]-> disk.volume` exists while the file graph is backed
 //!   by a disk; without it files last until power-off.
 //! * `editor.entry -[Mount]-> clipboard.mount` carries copied text both ways.
+//! * `input.focus` can also use `compat.console`, the terminal of the Linux or
+//!   Windows program in front; `k-compat` describes the edges of programs.
 //! * A Spawn signal to `scene.view`, `files.store` or `editor.entry` shows it.
 //!
 //! [`service`] does everything that takes the runtime's lock.  [`frame`] runs
@@ -19,6 +21,7 @@ extern crate alloc;
 
 mod disk;
 mod nodes;
+mod programs;
 mod system;
 
 use alloc::string::String;
@@ -46,6 +49,7 @@ const CONSOLE: usize = CONSOLE_COLS * CONSOLE_ROWS;
 struct Session {
     desk: Desk,
     volume: disk::Backing,
+    sandbox: programs::Sandbox,
     requests: Vec<Request>,
     /// Graph epoch the desktop has seen.
     epoch: u64,
@@ -72,6 +76,7 @@ fn code(focus: Focus) -> u8 {
         Focus::Files => keys::FOCUS_FILES,
         Focus::Editor => keys::FOCUS_EDITOR,
         Focus::Shell => keys::FOCUS_SHELL,
+        Focus::App => keys::FOCUS_APP,
     }
 }
 
@@ -107,9 +112,12 @@ pub fn start(log: &mut dyn Write) {
     if matches!(volume, disk::Backing::Mounted { .. }) {
         nodes::connect_disk();
     }
+    let (sandbox, first) = programs::Sandbox::new();
+    let _ = writeln!(log, "COMPAT share={}", if sandbox.has_share() { "yes" } else { "none" });
     let mut session = Session {
         desk,
         volume,
+        sandbox,
         requests: Vec::new(),
         epoch: 0,
         refreshed: ticks,
@@ -126,6 +134,9 @@ pub fn start(log: &mut dyn Write) {
     session.look_at_graph(ticks);
     if let Some(colors) = disk::load_colors(&mut session.volume).filter(|c| c.len() == session.desk.colors().len()) {
         session.desk.set_colors(&colors);
+    }
+    if let Some(line) = first {
+        session.sandbox.start(&mut session.desk, &gos_compat::words(&line), ticks, true);
     }
     *SESSION.lock() = Some(session);
 }
@@ -144,6 +155,8 @@ pub fn service() -> bool {
     if let Some(view) = nodes::take_activated() {
         s.show(view);
     }
+    s.sandbox.set_clock(s.clock(ticks));
+    let starting = s.sandbox.service(&mut s.desk, ticks);
     s.look_at_graph(ticks);
     for request in core::mem::take(&mut s.requests) {
         s.carry_out(request);
@@ -177,10 +190,27 @@ pub fn service() -> bool {
         }
         None => {}
     }
-    more
+    more || starting
+}
+
+/// Let programs run until something else has to be done.  Returns false if
+/// they all wait.
+pub fn run_programs() -> bool {
+    let mut guard = SESSION.lock();
+    guard.as_mut().is_some_and(|s| s.sandbox.run(&mut s.desk.store))
+}
+
+/// Output of the program that the launcher asked for.
+pub fn take_output() -> Vec<u8> {
+    SESSION.lock().as_mut().map(|s| s.sandbox.take_output()).unwrap_or_default()
 }
 
 impl Session {
+    /// Seconds since 1970, or 0.
+    fn clock(&self, ticks: u64) -> u64 {
+        if self.boot_time == 0 { 0 } else { self.boot_time + ticks / TICKS_PER_SECOND }
+    }
+
     fn focus(&self) -> u8 {
         code(self.desk.focus())
     }
@@ -243,7 +273,7 @@ impl Session {
             return;
         }
         (self.epoch, self.refreshed) = (epoch, ticks);
-        let (nodes, edges) = system::snapshot();
+        let (nodes, edges) = system::snapshot(|vector| self.sandbox.name_of(vector));
         self.desk.set_system(nodes, edges);
         if changed {
             self.desk.set_palette(system::palette());
@@ -276,6 +306,7 @@ impl Session {
             }
             keys::FOCUS_EDITOR => self.desk.run(Command::ShowEditor),
             keys::FOCUS_FILES => self.desk.show_files(),
+            keys::FOCUS_APP => self.desk.show_apps(),
             _ => self.desk.run(Command::ShowScene),
         }
     }
@@ -315,6 +346,19 @@ impl Session {
                 self.desk.say(if saved { "颜色已保存" } else { "没有 GOS 磁盘，颜色未保存" });
             }
             Request::Clipboard(text) => self.publish(&text),
+            Request::FindPrograms => self.desk.set_programs(self.sandbox.find_programs()),
+            Request::Run(line) => self.sandbox.start(&mut self.desk, &line, gos_runtime::pit_tick_count(), false),
+            Request::AppKey(session, press) => self.sandbox.press(&mut self.desk.store, session, press),
+            Request::PasteApp(session, text) => self.sandbox.paste(session, &text),
+            Request::ScrollApp(session, lines) => self.sandbox.scroll(session, lines),
+            Request::CloseApp(session) => self.sandbox.close(&mut self.desk.store, session),
+            Request::CopyApp(session) => {
+                if let Some(text) = self.sandbox.text(session) {
+                    self.desk.set_clipboard(text.clone());
+                    self.publish(&text);
+                    self.desk.say("已复制终端中的文字");
+                }
+            }
             Request::PowerOff | Request::Reboot => self.off = Some(request),
         }
     }
@@ -367,7 +411,8 @@ pub fn frame(pixels: &mut [u32], depth: &mut [f32]) -> bool {
         read_console(&mut s.console);
     }
     let (used, _, total) = k_heap::heap_stats();
-    let clock = if s.boot_time == 0 { 0 } else { s.boot_time + ticks / TICKS_PER_SECOND };
+    let clock = s.clock(ticks);
+    let apps = s.sandbox.windows();
     let info = Info { heap: (used, total), disk: s.volume.used() };
     let (drew, requests) = k_ime::with_desktop(|ime| {
         let input = Input {
@@ -380,6 +425,7 @@ pub fn frame(pixels: &mut [u32], depth: &mut [f32]) -> bool {
             clock,
             ime,
             console: &s.console,
+            apps: &apps,
             info,
         };
         s.desk.frame(&input, pixels, depth)

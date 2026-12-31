@@ -43,6 +43,8 @@ k-chat = { path = "../k-chat" }
 k-nim  = { path = "../k-nim" }
 gos-desk = { path = "../gos-desk" }
 k-desk = { path = "../k-desk" }
+k-compat = { path = "../k-compat" }
+gos-compat = { path = "../gos-compat" }
 k-fat32 = { path = "../k-fat32" }
 k-fb = { path = "../k-fb" }
 k-assets = { path = "../k-assets" }
