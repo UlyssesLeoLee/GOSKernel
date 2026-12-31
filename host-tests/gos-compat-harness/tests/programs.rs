@@ -22,7 +22,7 @@ fn build(source: &str, out: &str, line: &str) -> Option<PathBuf> {
     match result {
         Ok(o) if o.status.success() => Some(out),
         Ok(o) if !words[0].starts_with("rustc") => panic!("{line}: {}", String::from_utf8_lossy(&o.stderr)),
-        _ if std::env::var_os("CI").is_some() => panic!("cannot run {line}"),
+        other if std::env::var_os("CI").is_some() => panic!("cannot run {line}: {other:?}"),
         _ => {
             eprintln!("skipped: no compiler for {source} ({line})");
             None

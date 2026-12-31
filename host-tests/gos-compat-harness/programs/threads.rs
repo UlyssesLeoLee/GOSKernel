@@ -30,7 +30,7 @@ fn main() {
     println!("got {}", rx.recv().unwrap());
     let pair = (Mutex::new(()), Condvar::new());
     let start = Instant::now();
-    let (_, late) = pair.1.wait_timeout(pair.0.lock().unwrap(), Duration::from_millis(30)).unwrap();
+    let (_lock, late) = pair.1.wait_timeout(pair.0.lock().unwrap(), Duration::from_millis(30)).unwrap();
     println!("late {} {}", late.timed_out(), start.elapsed() >= Duration::from_millis(30));
     let map: HashMap<u32, u32> = (0..1000).map(|i| (i, i * i)).collect();
     println!("map {}", map[&31]);

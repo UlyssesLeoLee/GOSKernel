@@ -833,23 +833,27 @@ impl<S: Space, H: Host<Space = S>> Call<'_, S, H> {
         let (pid, group) = (self.pid, self.p()?.group);
         let terminal = self.w.terminal(pid).ok_or(Stop::Error(ENOTTY))?;
         match request {
-            // TCGETS, TCSETS and its waiting variants
-            0x5401 => {
-                let mut out = [0u8; 36];
+            // TCGETS, TCSETS and its waiting variants.  The second set of numbers,
+            // used by newer C libraries, adds the line speeds.
+            0x5401 | 0x802C_542A => {
+                let mut out = [0u8; 44];
                 for (i, v) in [terminal.iflag, terminal.oflag, terminal.cflag, terminal.lflag].into_iter().enumerate() {
                     out[4 * i..4 * i + 4].copy_from_slice(&v.to_le_bytes());
                 }
                 out[17..36].copy_from_slice(&terminal.cc);
-                self.mem()?.write(arg, &out)?;
+                for at in [36, 40] {
+                    out[at..at + 4].copy_from_slice(&38400u32.to_le_bytes());
+                }
+                self.mem()?.write(arg, if request == 0x5401 { &out[..36] } else { &out })?;
             }
-            0x5402..=0x5404 => {
+            0x5402..=0x5404 | 0x402C_542B..=0x402C_542D => {
                 let mut b = [0u8; 36];
                 self.mem()?.read(arg, &mut b)?;
                 let word = |i: usize| u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
                 let terminal = self.w.terminal(pid).ok_or(Stop::Error(ENOTTY))?;
                 (terminal.iflag, terminal.oflag, terminal.cflag, terminal.lflag) = (word(0), word(4), word(8), word(12));
                 terminal.cc.copy_from_slice(&b[17..36]);
-                if request == 0x5404 {
+                if matches!(request, 0x5404 | 0x402C_542D) {
                     terminal.drop_input();
                 }
             }
